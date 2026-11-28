@@ -69,7 +69,7 @@ jobs:
         env:
           CHIME_REGULATOR_IMAGE: ${{ steps.build.outputs.image_uri }}
         run: |
-          envsubst '${GCP_REGION} ${CHIME_REGULATOR_RUNTIME_SA} ${CHIME_REGULATOR_IMAGE}' < deploy/service.yaml > /tmp/service.rendered.yaml
+          envsubst '${GCP_REGION} ${GCP_PROJECT_ID} ${CHIME_REGULATOR_RUNTIME_SA} ${CHIME_REGULATOR_IMAGE}' < deploy/service.yaml > /tmp/service.rendered.yaml
           gcloud run services replace /tmp/service.rendered.yaml \
             --project="${GCP_PROJECT_ID}" \
             --region="${GCP_REGION}"
