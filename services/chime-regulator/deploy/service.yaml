@@ -35,6 +35,11 @@ spec:
               value: chime-regulator
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: https://collector.littlefuzzydinos.com/v1/traces
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: upstash-redis-url
+                  key: latest
           startupProbe:
             httpGet:
               path: /health
