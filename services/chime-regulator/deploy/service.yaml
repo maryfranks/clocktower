@@ -14,6 +14,7 @@ spec:
         autoscaling.knative.dev/maxScale: "2"
         run.googleapis.com/cpu-throttling: "true"
         run.googleapis.com/startup-cpu-boost: "false"
+        run.googleapis.com/secrets: upstash-redis-url:projects/${GCP_PROJECT_NUMBER}/secrets/upstash-redis-url
     spec:
       serviceAccountName: ${CHIME_REGULATOR_RUNTIME_SA}
       containerConcurrency: 80
