@@ -15,6 +15,7 @@ permissions:
 env:
   SERVICE_NAME: chime-regulator
   GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+  GCP_PROJECT_NUMBER: ${{ vars.GCP_PROJECT_NUMBER }}
   GCP_REGION: ${{ vars.GCP_REGION }}
   AR_REPOSITORY: ${{ vars.AR_REPOSITORY }}
   CHIME_REGULATOR_RUNTIME_SA: ${{ vars.CHIME_REGULATOR_RUNTIME_SA }}
@@ -69,7 +70,7 @@ jobs:
         env:
           CHIME_REGULATOR_IMAGE: ${{ steps.build.outputs.image_uri }}
         run: |
-          envsubst '${GCP_REGION} ${GCP_PROJECT_ID} ${CHIME_REGULATOR_RUNTIME_SA} ${CHIME_REGULATOR_IMAGE}' < deploy/service.yaml > /tmp/service.rendered.yaml
+          envsubst '${GCP_REGION} ${GCP_PROJECT_NUMBER} ${CHIME_REGULATOR_RUNTIME_SA} ${CHIME_REGULATOR_IMAGE}' < deploy/service.yaml > /tmp/service.rendered.yaml
           gcloud run services replace /tmp/service.rendered.yaml \
             --project="${GCP_PROJECT_ID}" \
             --region="${GCP_REGION}"
