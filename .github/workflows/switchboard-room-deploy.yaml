@@ -76,14 +76,6 @@ jobs:
             --project="${GCP_PROJECT_ID}" \
             --region="${GCP_REGION}"
 
-      - name: Allow public unauthenticated ingress
-        run: |
-          gcloud run services add-iam-policy-binding "${SERVICE_NAME}" \
-            --project="${GCP_PROJECT_ID}" \
-            --region="${GCP_REGION}" \
-            --member="allUsers" \
-            --role="roles/run.invoker"
-
       - name: Verify live endpoints
         run: |
           SERVICE_URL=$(gcloud run services describe "${SERVICE_NAME}" \
