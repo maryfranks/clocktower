@@ -136,6 +136,6 @@ Browser          switchboard-room      chime-regulator      pendulum-cache      
   * All four services run in a single GCP region with `min_instances = 0` (scale-to-zero) and minimal CPU/memory allocations.
   * Only `switchboard-room` allows unauthenticated public ingress (`allUsers`). `chime-regulator`, `escapement-gear`, and `pendulum-cache` enforce IAM authentication (`roles/run.invoker` granted exclusively to calling service accounts) and internal/cloud-only ingress.
 * **Container Registry & CI/CD (`Artifact Registry` + `GitHub Actions`):**
-  * Multi-stage `uv` + `python:3.15-slim` builds keep each service image under ~75 MB (~250 MB total across all four services).
+  * Multi-stage `uv` (`0.6-python3.12-alpine`) + `python:3.12-alpine` builds (non-editable `.venv` with bytecode pruning) keep each service image under ~75 MB (~250 MB total across all four services).
   * A single-region Artifact Registry repository with a cleanup policy retaining only the latest 2 image tags per service keeps storage under the 500 MB free tier and ensures intra-region image pulls incur $0 egress.
   * GitHub Actions authenticates via Workload Identity Federation (OIDC), builds/pushes changed services on pushes to `main`, rolls out new Cloud Run revisions, and executes the `CI=true` end-to-end integration test suite against the live deployment.
