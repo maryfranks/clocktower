@@ -1,11 +1,13 @@
 .PHONY: help all check test \
 	frontend frontend-lint frontend-typecheck frontend-test frontend-build \
 	switchboard switchboard-lint switchboard-format switchboard-format-check switchboard-typecheck switchboard-test \
-	chime chime-regulator chime-regulator-lint chime-regulator-format chime-regulator-format-check chime-regulator-typecheck chime-regulator-test
+	chime chime-regulator chime-regulator-lint chime-regulator-format chime-regulator-format-check chime-regulator-typecheck chime-regulator-test \
+	escapement escapement-gear escapement-gear-lint escapement-gear-format escapement-gear-format-check escapement-gear-typecheck escapement-gear-test
 
 WEB_DIR := app/web
 SWITCHBOARD_DIR := services/switchboard-room
 CHIME_DIR := services/chime-regulator
+ESCAPEMENT_DIR := services/escapement-gear
 
 help:
 	@echo "Available targets:"
@@ -19,7 +21,7 @@ help:
 	@echo "  switchboard-{lint,format,format-check,typecheck,test}"
 	@echo "  chime-regulator-{lint,format,format-check,typecheck,test}"
 
-all: frontend switchboard chime-regulator
+all: frontend switchboard chime-regulator escapement-gear
 check: all
 test: all
 
@@ -74,3 +76,22 @@ chime-regulator-typecheck:
 
 chime-regulator-test:
 	uv run --directory $(CHIME_DIR) pytest
+
+# --- Escapement Gear (services/escapement-gear) ---
+escapement: escapement-gear
+escapement-gear: escapement-gear-lint escapement-gear-format-check escapement-gear-typecheck escapement-gear-test
+
+escapement-gear-lint:
+	uv run --directory $(ESCAPEMENT_DIR) ruff check .
+
+escapement-gear-format:
+	uv run --directory $(ESCAPEMENT_DIR) ruff format .
+
+escapement-gear-format-check:
+	uv run --directory $(ESCAPEMENT_DIR) ruff format --check .
+
+escapement-gear-typecheck:
+	uv run --directory $(ESCAPEMENT_DIR) mypy src tests
+
+escapement-gear-test:
+	uv run --directory $(ESCAPEMENT_DIR) pytest

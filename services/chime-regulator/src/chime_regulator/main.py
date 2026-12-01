@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+import httpx
 import redis.asyncio as redis_async
 from fastapi import FastAPI, HTTPException
 from opentelemetry.sdk.trace import TracerProvider
 
+from chime_regulator.auth import OidcAuthHeaderProvider
 from chime_regulator.clients import (
     EscapementGearClient,
+    HttpEscapementGearClient,
     MockEscapementGearClient,
     MockPendulumCacheClient,
     PendulumCacheClient,
@@ -48,7 +51,16 @@ def create_app(
     """Create and configure the chime-regulator FastAPI application."""
     cfg = settings or load_settings()
     cache = cache_client or MockPendulumCacheClient()
-    escapement = escapement_client or MockEscapementGearClient()
+    if escapement_client is not None:
+        escapement = escapement_client
+    elif cfg.escapement_gear_mode == "mock":
+        escapement = MockEscapementGearClient()
+    else:
+        escapement = HttpEscapementGearClient(
+            base_url=cfg.escapement_gear_url,
+            auth_provider=OidcAuthHeaderProvider(env=cfg.env),
+            timeout_seconds=cfg.downstream_timeout_seconds,
+        )
     if trace_store is None:
         redis_client: redis_async.Redis = redis_async.from_url(  # type: ignore[no-untyped-call]
             cfg.redis_url, decode_responses=False
@@ -152,16 +164,27 @@ def create_app(
                     )
 
                 is_warm = body.target in cached.warm_targets
-                tick_resp = await escapement.tick(
-                    InternalTickRequest(
-                        session_id=body.session_id,
-                        stage_id=body.stage_id,
-                        action=body.action,
-                        target=body.target,
-                        value=body.value,
-                        is_warm=is_warm,
+                try:
+                    tick_resp = await escapement.tick(
+                        InternalTickRequest(
+                            session_id=body.session_id,
+                            stage_id=body.stage_id,
+                            action=body.action,
+                            target=body.target,
+                            value=body.value,
+                            is_warm=is_warm,
+                        )
                     )
-                )
+                except httpx.TimeoutException as exc:
+                    raise HTTPException(
+                        status_code=504,
+                        detail="Upstream escapement-gear request timed out",
+                    ) from exc
+                except httpx.HTTPError as exc:
+                    raise HTTPException(
+                        status_code=502,
+                        detail="Upstream escapement-gear request failed",
+                    ) from exc
 
                 updated_cached, gauges, status, log_line = evaluate_stage1_action(
                     cached=cached,
