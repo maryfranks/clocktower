@@ -5,6 +5,10 @@ from __future__ import annotations
 from typing import Protocol
 from uuid import uuid4
 
+import httpx
+from opentelemetry import propagate
+
+from chime_regulator.auth import AuthHeaderProvider
 from chime_regulator.models import (
     CachedSessionState,
     InternalTickRequest,
@@ -98,3 +102,52 @@ class MockEscapementGearClient:
             message=message,
             span=span,
         )
+
+
+class HttpEscapementGearClient:
+    """HTTP downstream client for escapement-gear with OIDC and W3C traceparent."""
+
+    def __init__(
+        self,
+        base_url: str,
+        auth_provider: AuthHeaderProvider,
+        timeout_seconds: float = 5.0,
+        http_client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self._base_url = base_url.rstrip("/")
+        self._auth_provider = auth_provider
+        self._timeout = timeout_seconds
+        self._http_client = http_client
+
+    async def tick(self, request: InternalTickRequest) -> InternalTickResponse:
+        """Invoke POST /internal/tick on escapement-gear with OIDC auth and timeout."""
+        headers = self._auth_provider.get_headers(self._base_url)
+        propagate.inject(headers)
+        async with _AsyncClientContext(self._http_client, self._timeout) as client:
+            response = await client.post(
+                f"{self._base_url}/internal/tick",
+                json=request.model_dump(mode="json"),
+                headers=headers,
+                timeout=self._timeout,
+            )
+            response.raise_for_status()
+            return InternalTickResponse.model_validate(response.json())
+
+
+class _AsyncClientContext:
+    """Reuses an injected httpx.AsyncClient or manages a per-call client."""
+
+    def __init__(self, client: httpx.AsyncClient | None, timeout: float) -> None:
+        self._injected = client
+        self._timeout = timeout
+        self._owned: httpx.AsyncClient | None = None
+
+    async def __aenter__(self) -> httpx.AsyncClient:
+        if self._injected is not None:
+            return self._injected
+        self._owned = httpx.AsyncClient(timeout=self._timeout)
+        return self._owned
+
+    async def __aexit__(self, *args: object) -> None:
+        if self._owned is not None:
+            await self._owned.aclose()
