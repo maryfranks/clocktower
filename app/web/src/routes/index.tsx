@@ -43,6 +43,15 @@ export const Route = createFileRoute("/")({
 type Panel = "console" | "manual";
 const SESSION_KEY = "clocktower.session";
 
+function deriveWarmFromTraces(traces: TraceWaterfall[]): Set<SubsystemTarget> {
+  const warm = new Set<SubsystemTarget>();
+  for (const t of [...traces].reverse()) {
+    if (t.action === "RESET") warm.clear();
+    else if (t.action === "PROBE" && t.status === "OK") warm.add(t.target);
+  }
+  return warm;
+}
+
 function Index() {
   const [initial] = useState(() => mockCreateSession());
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -68,6 +77,7 @@ function Index() {
       setTraces(r.recent_traces);
       setTarget(r.state.selected_target);
       setValue(r.state.slider_value);
+      setWarm(deriveWarmFromTraces(r.recent_traces));
       setFocus("manual");
       setTab("how"); // stage start
     });
@@ -113,8 +123,9 @@ function Index() {
           setFocus("manual");
           setTab("how");
         } else {
-          const tick = r.latest_trace.spans.find((s) => s.operation_name.startsWith("tick"));
-          if (action === "PROBE" && tick?.status === "OK") setWarm((w) => new Set(w).add(target));
+          if (action === "PROBE" && r.latest_trace.status === "OK") {
+            setWarm((w) => new Set(w).add(r.latest_trace.target));
+          }
           if (action === "CALIBRATE") setCalibrated(r.latest_trace.status === "OK");
         }
         if (!wasDone && r.state.stage_completed) {
@@ -130,7 +141,7 @@ function Index() {
 
   const [advancing, setAdvancing] = useState(false);
   const onNextStage = useCallback(async () => {
-    if (!sessionId) return;
+    if (!sessionId || state.stage_id === 1) return;
     setAdvancing(true);
     try {
       const r = await advanceStage(sessionId);
@@ -147,7 +158,7 @@ function Index() {
     } finally {
       setAdvancing(false);
     }
-  }, [sessionId]);
+  }, [sessionId, state.stage_id]);
 
   const cycle = (d: -1 | 1) =>
     setTarget((t) => SUBSYSTEM_TARGETS[(SUBSYSTEM_TARGETS.indexOf(t) + d + 4) % 4]!);

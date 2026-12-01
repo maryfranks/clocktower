@@ -97,9 +97,10 @@ export function FieldManual({
           <div className="flex justify-end border-t border-paper-700 px-6 py-3">
             <Button
               variant="hardware"
-              onClick={onNextStage}
-              disabled={advancing}
-              className="h-11 px-6 font-mono text-xs uppercase tracking-[0.16em]"
+              onClick={stageId === 1 || advancing ? undefined : onNextStage}
+              disabled={stageId === 1 || advancing}
+              aria-disabled={stageId === 1 || advancing}
+              className="h-11 px-6 font-mono text-xs uppercase tracking-[0.16em] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {advancing ? "WINDING…" : "NEXT STAGE"}
             </Button>
