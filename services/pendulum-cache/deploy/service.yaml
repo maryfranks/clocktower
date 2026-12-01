@@ -1,0 +1,53 @@
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: pendulum-cache
+  labels:
+    cloud.googleapis.com/location: ${GCP_REGION}
+  annotations:
+    run.googleapis.com/ingress: all
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "2"
+        run.googleapis.com/cpu-throttling: "true"
+        run.googleapis.com/startup-cpu-boost: "false"
+        run.googleapis.com/secrets: upstash-redis-url:projects/${GCP_PROJECT_NUMBER}/secrets/upstash-redis-url
+    spec:
+      serviceAccountName: ${PENDULUM_CACHE_RUNTIME_SA}
+      containerConcurrency: 80
+      timeoutSeconds: 60
+      containers:
+        - name: pendulum-cache
+          image: ${PENDULUM_CACHE_IMAGE}
+          ports:
+            - name: http1
+              containerPort: 8080
+          resources:
+            limits:
+              cpu: "1"
+              memory: 256Mi
+          env:
+            - name: ENV
+              value: prod
+            - name: OTEL_SERVICE_NAME
+              value: pendulum-cache
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: https://collector.littlefuzzydinos.com/v1/traces
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: upstash-redis-url
+                  key: latest
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 0
+            periodSeconds: 5
+            failureThreshold: 6
+  traffic:
+    - percent: 100
+      latestRevision: true
