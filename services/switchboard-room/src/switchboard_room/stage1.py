@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from chime_regulator.models import (
+from switchboard_room.models import (
     CachedSessionState,
     ControlAction,
     FieldManualContent,
@@ -177,18 +177,21 @@ def assemble_waterfall(
     gauges: GaugeReadings,
     tick_resp: InternalTickResponse,
     cache_lookup_ms: int = 8,
+    chime_index_ms: int = 6,
 ) -> TraceWaterfall:
-    """Assemble a TraceWaterfall combining regulator, cache lookup, and escapement-gear spans."""
+    """Assemble a TraceWaterfall with switchboard-room root and downstream child spans."""
     root_id = uuid4().hex[:16]
     cache_span_id = uuid4().hex[:16]
+    chime_span_id = uuid4().hex[:16]
     tick_start_ms = cache_lookup_ms + 4
-    total_duration_ms = tick_start_ms + tick_resp.duration_ms + 8
+    chime_start_ms = tick_start_ms + tick_resp.duration_ms + 2
+    total_duration_ms = chime_start_ms + chime_index_ms + 2
 
     root_span = Span(
         span_id=root_id,
         parent_span_id=None,
-        service_name="chime-regulator",
-        operation_name=f"POST /internal/regulate ({action})",
+        service_name="switchboard-room",
+        operation_name=f"POST /api/action ({action})",
         start_offset_ms=0,
         duration_ms=total_duration_ms,
         status=status,
@@ -226,6 +229,17 @@ def assemble_waterfall(
         }
     )
 
+    chime_span = Span(
+        span_id=chime_span_id,
+        parent_span_id=root_id,
+        service_name="chime-regulator",
+        operation_name="POST /internal/traces",
+        start_offset_ms=chime_start_ms,
+        duration_ms=chime_index_ms,
+        status="OK",
+        attributes={"trace.indexed": True},
+    )
+
     return TraceWaterfall(
         trace_id=trace_id,
         timestamp=datetime.now(UTC),
@@ -233,5 +247,5 @@ def assemble_waterfall(
         target=target,
         total_duration_ms=total_duration_ms,
         status=status,
-        spans=[root_span, cache_span, tick_span],
+        spans=[root_span, cache_span, tick_span, chime_span],
     )

@@ -25,7 +25,12 @@ async def test_spans_are_emitted_and_flushed_synchronously_per_request() -> None
     provider.force_flush = flush_spy  # type: ignore[method-assign]
 
     app = create_app(
-        settings=Settings(env="local", chime_regulator_mode="mock"),
+        settings=Settings(
+            env="local",
+            chime_regulator_mode="mock",
+            escapement_gear_mode="mock",
+            pendulum_cache_mode="mock",
+        ),
         tracer_provider=provider,
     )
     async with httpx.AsyncClient(
@@ -71,7 +76,12 @@ async def test_gauge_attributes_stripped_from_responses_but_preserved_on_otel_sp
     provider.add_span_processor(BatchSpanProcessor(exporter, schedule_delay_millis=60_000))
 
     app = create_app(
-        settings=Settings(env="local", chime_regulator_mode="mock"),
+        settings=Settings(
+            env="local",
+            chime_regulator_mode="mock",
+            escapement_gear_mode="mock",
+            pendulum_cache_mode="mock",
+        ),
         tracer_provider=provider,
     )
     async with httpx.AsyncClient(
@@ -98,9 +108,14 @@ async def test_gauge_attributes_stripped_from_responses_but_preserved_on_otel_sp
         for span in action_payload["latest_trace"]["spans"]:
             gauge_keys = [k for k in span["attributes"] if k.startswith("gauge.")]
             assert gauge_keys == []
-        # Player-facing attributes remain intact
-        child_span = action_payload["latest_trace"]["spans"][1]
-        assert child_span["attributes"]["container.cold_start"] is True
+        # Player-facing attributes remain intact on escapement-gear child span
+        escapement_spans = [
+            s
+            for s in action_payload["latest_trace"]["spans"]
+            if s["service_name"] == "escapement-gear"
+        ]
+        assert len(escapement_spans) == 1
+        assert escapement_spans[0]["attributes"]["container.cold_start"] is True
 
         # Verify GET /api/traces/{session_id} also strips all gauge.* keys
         traces_resp = await client.get(f"/api/traces/{session_id}")

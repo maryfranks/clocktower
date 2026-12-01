@@ -88,26 +88,30 @@ paths:
   # ==========================================================================
   # Internal Downstream Endpoints (Service-to-Service Contract)
   # ==========================================================================
-  /internal/regulate:
+  /internal/traces/{session_id}:
     post:
       tags: [internal-regulator]
-      operationId: regulateStageAction
-      summary: Evaluate stage mechanics across downstream services and record trace spans
+      operationId: recordInternalTrace
+      summary: Append a trace waterfall snapshot to a session's ring buffer in chime-regulator
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            type: string
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/InternalRegulateRequest"
+              $ref: "#/components/schemas/TraceWaterfall"
       responses:
         "200":
-          description: Evaluated subsystem state, gauge telemetry, and assembled waterfall
+          description: Updated recent trace waterfalls for the session (max 5)
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/InternalRegulateResponse"
-
-  /internal/traces/{session_id}:
+                $ref: "#/components/schemas/TracesResponse"
     get:
       tags: [internal-regulator]
       operationId: getInternalTraces
@@ -450,32 +454,6 @@ components:
         stage_completed:
           type: boolean
 
-    InternalRegulateRequest:
-      type: object
-      required: [session_id, stage_id, action, target, value]
-      properties:
-        session_id:
-          type: string
-        stage_id:
-          type: integer
-        action:
-          $ref: "#/components/schemas/ControlAction"
-        target:
-          $ref: "#/components/schemas/SubsystemTarget"
-        value:
-          type: integer
-
-    InternalRegulateResponse:
-      type: object
-      required: [state, gauges, latest_trace]
-      properties:
-        state:
-          $ref: "#/components/schemas/StageState"
-        gauges:
-          $ref: "#/components/schemas/GaugeReadings"
-        latest_trace:
-          $ref: "#/components/schemas/TraceWaterfall"
-
     InternalTickRequest:
       type: object
       required: [session_id, stage_id, action, target, value, is_warm]
@@ -508,3 +486,4 @@ components:
           type: string
         span:
           $ref: "#/components/schemas/Span"
+

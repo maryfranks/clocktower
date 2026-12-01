@@ -27,7 +27,12 @@ def async_client(span_exporter: InMemorySpanExporter) -> httpx.AsyncClient:
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(span_exporter))
     app = create_app(
-        settings=Settings(env="local", chime_regulator_mode="mock"),
+        settings=Settings(
+            env="local",
+            chime_regulator_mode="mock",
+            escapement_gear_mode="mock",
+            pendulum_cache_mode="mock",
+        ),
         tracer_provider=provider,
     )
     transport = httpx.ASGITransport(app=app)

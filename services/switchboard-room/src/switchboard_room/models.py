@@ -116,25 +116,39 @@ class ActionResponse(BaseModel):
 
 
 class TracesResponse(BaseModel):
-    """Response body for GET /api/traces/{session_id}."""
+    """Response body for GET /api/traces/{session_id} and internal trace endpoints."""
 
     session_id: str
     traces: list[TraceWaterfall] = Field(max_length=5)
 
 
-class InternalRegulateRequest(BaseModel):
-    """Internal request forwarded to chime-regulator POST /internal/regulate."""
+class CachedSessionState(BaseModel):
+    """Session state persisted in pendulum-cache."""
 
     session_id: str
-    stage_id: int
+    stage_id: int = Field(ge=1, le=5)
+    warm_targets: list[SubsystemTarget]
+    calibrated_targets: list[SubsystemTarget]
+    calibration_values: dict[str, int] = Field(default_factory=dict)
+    stage_completed: bool
+
+
+class InternalTickRequest(BaseModel):
+    """Internal request sent to escapement-gear POST /internal/tick."""
+
+    session_id: str
+    stage_id: int = Field(ge=1, le=5)
     action: ControlAction
     target: SubsystemTarget
-    value: int
+    value: int = Field(ge=0, le=100, multiple_of=5)
+    is_warm: bool
 
 
-class InternalRegulateResponse(BaseModel):
-    """Internal response returned by chime-regulator POST /internal/regulate."""
+class InternalTickResponse(BaseModel):
+    """Internal response returned by escapement-gear POST /internal/tick."""
 
-    state: StageState
-    gauges: GaugeReadings
-    latest_trace: TraceWaterfall
+    duration_ms: int = Field(ge=0)
+    cold_start: bool
+    status: SpanStatus
+    message: str
+    span: Span

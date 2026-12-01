@@ -1,50 +1,31 @@
-"""Unit tests for ENV=local/prod OIDC auth and HttpChimeRegulatorClient."""
+"""Unit tests for ENV=local/prod OIDC auth and downstream HTTP clients."""
 
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 
 import httpx
 import pytest
 
 from switchboard_room.auth import OidcAuthHeaderProvider
-from switchboard_room.client import HttpChimeRegulatorClient, SessionNotFoundError
+from switchboard_room.client import (
+    HttpChimeRegulatorClient,
+    HttpEscapementGearClient,
+    HttpPendulumCacheClient,
+)
 from switchboard_room.models import (
-    FieldManualContent,
-    GaugeReadings,
-    InternalRegulateRequest,
-    RealWorldParallel,
+    CachedSessionState,
+    InternalTickRequest,
     Span,
-    StageState,
     TraceWaterfall,
 )
 
 
-def _sample_state() -> dict[str, object]:
-    return StageState(
-        stage_id=1,
-        stage_completed=False,
-        targets=["chime-regulator", "escapement-gear", "pendulum-cache"],
-        selected_target="chime-regulator",
-        slider_value=50,
-        chamber_logs=["ok"],
-        manual=FieldManualContent(
-            stage_title="Stage 1",
-            how_to_play=["Probe"],
-            stage_hints=["Hint"],
-            real_world_parallel=RealWorldParallel(
-                title="Cold Start",
-                summary="Summary",
-                completion_takeaway="Takeaway",
-            ),
-        ),
-    ).model_dump(mode="json")
-
-
-def _sample_waterfall() -> dict[str, object]:
+def _sample_waterfall() -> TraceWaterfall:
     return TraceWaterfall(
         trace_id="abc123",
-        timestamp="2026-11-21T18:00:00Z",  # type: ignore[arg-type]
+        timestamp=datetime(2026, 11, 21, 18, 0, 0, tzinfo=UTC),
         action="PROBE",
         target="chime-regulator",
         total_duration_ms=50,
@@ -53,15 +34,15 @@ def _sample_waterfall() -> dict[str, object]:
             Span(
                 span_id="span1",
                 parent_span_id=None,
-                service_name="chime-regulator",
-                operation_name="probe",
+                service_name="switchboard-room",
+                operation_name="POST /api/action (PROBE)",
                 start_offset_ms=0,
                 duration_ms=50,
                 status="OK",
                 attributes={"gauge.mains_tension": 45.0, "cold_start": True},
             )
         ],
-    ).model_dump(mode="json")
+    )
 
 
 def test_oidc_auth_skipped_in_local_env() -> None:
@@ -91,66 +72,115 @@ def test_oidc_auth_attaches_bearer_token_in_prod_env() -> None:
     assert received_audience == ["https://chime-regulator.run.app"]
 
 
-async def test_http_client_routes_with_oidc_headers_and_handles_404() -> None:
+async def test_http_chime_client_posts_and_gets_traces_with_oidc() -> None:
     captured_auth: list[str | None] = []
+    wf = _sample_waterfall()
 
     def handler(request: httpx.Request) -> httpx.Response:
         captured_auth.append(request.headers.get("authorization"))
-        if request.url.path == "/internal/regulate":
-            body = json.loads(request.content.decode())
-            if body["session_id"] == "missing":
-                return httpx.Response(404, json={"detail": "not found"})
+        if request.method == "POST" and request.url.path == "/internal/traces/sess-1":
+            payload = json.loads(request.content.decode())
+            assert payload["trace_id"] == "abc123"
             return httpx.Response(
                 200,
-                json={
-                    "state": _sample_state(),
-                    "gauges": GaugeReadings(
-                        mains_tension=45.0,
-                        resonance_drag=20.0,
-                        reserve_pressure=30.0,
-                    ).model_dump(mode="json"),
-                    "latest_trace": _sample_waterfall(),
-                },
+                json={"session_id": "sess-1", "traces": [wf.model_dump(mode="json")]},
             )
-        if request.url.path == "/internal/traces/sess-1":
+        if request.method == "GET" and request.url.path == "/internal/traces/sess-1":
             return httpx.Response(
                 200,
-                json={"session_id": "sess-1", "traces": [_sample_waterfall()]},
+                json={"session_id": "sess-1", "traces": [wf.model_dump(mode="json")]},
             )
         return httpx.Response(404)
 
-    async_http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    auth = OidcAuthHeaderProvider(env="prod", token_fetcher=lambda _: "prod-jwt")
-    client = HttpChimeRegulatorClient(
-        base_url="https://chime-regulator.internal",
-        auth_provider=auth,
-        http_client=async_http,
-    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as async_http:
+        client = HttpChimeRegulatorClient(
+            base_url="https://chime-regulator.run.app",
+            auth_provider=OidcAuthHeaderProvider(env="prod", token_fetcher=lambda _aud: "tok-1"),
+            http_client=async_http,
+        )
+        posted = await client.record_trace("sess-1", wf)
+        fetched = await client.get_traces("sess-1")
 
-    async with async_http:
-        reg_resp = await client.regulate(
-            InternalRegulateRequest(
-                session_id="sess-1",
+    assert len(posted.traces) == 1
+    assert len(fetched.traces) == 1
+    assert captured_auth == ["Bearer tok-1", "Bearer tok-1"]
+
+
+async def test_http_pendulum_and_escapement_clients() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/internal/state/missing":
+            return httpx.Response(404)
+        if request.method == "POST" and request.url.path == "/internal/state/sess-2":
+            return httpx.Response(200, json=json.loads(request.content.decode()))
+        if request.method == "POST" and request.url.path == "/internal/tick":
+            return httpx.Response(
+                200,
+                json={
+                    "duration_ms": 35,
+                    "cold_start": False,
+                    "status": "OK",
+                    "message": "warm",
+                    "span": {
+                        "span_id": "s1",
+                        "parent_span_id": None,
+                        "service_name": "escapement-gear",
+                        "operation_name": "probe.escapement-gear",
+                        "start_offset_ms": 0,
+                        "duration_ms": 35,
+                        "status": "OK",
+                        "attributes": {"container.cold_start": False},
+                    },
+                },
+            )
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as async_http:
+        auth = OidcAuthHeaderProvider(env="local")
+        cache = HttpPendulumCacheClient(
+            "http://pendulum", auth_provider=auth, http_client=async_http
+        )
+        escapement = HttpEscapementGearClient(
+            "http://escapement", auth_provider=auth, http_client=async_http
+        )
+
+        assert await cache.get_state("missing") is None
+        saved = await cache.set_state(
+            "sess-2",
+            CachedSessionState(
+                session_id="sess-2",
+                stage_id=1,
+                warm_targets=[],
+                calibrated_targets=[],
+                calibration_values={},
+                stage_completed=False,
+            ),
+        )
+        assert saved.session_id == "sess-2"
+
+        tick = await escapement.tick(
+            InternalTickRequest(
+                session_id="sess-2",
                 stage_id=1,
                 action="PROBE",
-                target="chime-regulator",
+                target="escapement-gear",
                 value=50,
+                is_warm=True,
             )
         )
-        assert reg_resp.gauges.mains_tension == 45.0
+        assert tick.duration_ms == 35
+        assert tick.cold_start is False
 
-        traces_resp = await client.get_traces("sess-1")
-        assert len(traces_resp.traces) == 1
 
-        with pytest.raises(SessionNotFoundError):
-            await client.regulate(
-                InternalRegulateRequest(
-                    session_id="missing",
-                    stage_id=1,
-                    action="PROBE",
-                    target="chime-regulator",
-                    value=50,
-                )
-            )
+@pytest.mark.parametrize("status_code", [500, 503])
+async def test_http_chime_client_raises_on_upstream_5xx(status_code: int) -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status_code)
 
-    assert captured_auth == ["Bearer prod-jwt", "Bearer prod-jwt", "Bearer prod-jwt"]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as async_http:
+        client = HttpChimeRegulatorClient(
+            base_url="http://chime-regulator",
+            auth_provider=OidcAuthHeaderProvider(env="local"),
+            http_client=async_http,
+        )
+        with pytest.raises(httpx.HTTPStatusError):
+            await client.get_traces("sess-1")
