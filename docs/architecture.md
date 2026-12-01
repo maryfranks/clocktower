@@ -21,34 +21,28 @@
                                   | HTTPS (/api/*)
                                   v
 +-------------------------------------------------------------------+
-|                   switchboard-room (Public Gateway)               |
+|         switchboard-room (Public Gateway & Orchestrator)          |
 |  - Exposes /api/session, /api/action, /api/traces/{session_id}    |
-|  - Strips gauge.* span attributes before returning traces to UI   |
+|  - Evaluates stage puzzle rules & analog gauge physics            |
+|  - Assembles TraceWaterfall & strips gauge.* before UI delivery   |
 |  - Flushes OpenTelemetry spans before sending HTTP responses      |
-+---------------------------------+---------------------------------+
-                                  | Cloud Run IAM Authenticated
-                                  | (/internal/session, /internal/regulate, /internal/traces)
-                                  v
-+-------------------------------------------------------------------+
-|               chime-regulator (Rule Engine & Assembler)           |
-|  - Evaluates Stage 1–5 puzzle rules & analog gauge physics        |
-|  - Orchestrates calls to escapement-gear & pendulum-cache         |
-|  - Assembles TraceWaterfall & maintains 5-trace session buffer    |
-+----------------+---------------------------------+----------------+
-                 | /internal/tick                  | /internal/state/{id}
-                 v                                 v
-+---------------------------------+ +-------------------------------+
-|        escapement-gear          | |        pendulum-cache         |
-|  - Simulates cold starts,       | |  - Wraps Redis session state  |
-|    resonance latency, &         | |  - Manages staggered TTL keys |
-|    counterweight span deltas    | |  - Persists circuit breaker   |
-+---------------------------------+ +---------------+---------------+
-                                                    | TLS (REDIS_URL)
-                                                    v
-                                    +-------------------------------+
-                                    |         Upstash Redis         |
-                                    |  (Bounded TTL Session State)  |
-                                    +-------------------------------+
++--------+------------------------+------------------------+--------+
+         | Cloud Run IAM          | Cloud Run IAM          | Cloud Run IAM
+         | /internal/tick         | /internal/state/{id}   | /internal/traces/{id}
+         v                        v                        v
++-----------------+      +-----------------+      +-----------------+
+| escapement-gear |      | pendulum-cache  |      | chime-regulator |
+| - Cold starts,  |      | - Redis session |      | - Indexes last  |
+|   resonance, &  |      |   state & TTLs  |      |   5 traces per  |
+|   counterweight |      | - Circuit       |      |   session in    |
+|   span deltas   |      |   breaker state |      |   Redis         |
++-----------------+      +--------+--------+      +--------+--------+
+                                  | TLS (REDIS_URL)        | TLS (REDIS_URL)
+                                  v                        v
+                         +------------------------------------------+
+                         |               Upstash Redis              |
+                         |  (Bounded TTL Session & Trace Storage)   |
+                         +------------------------------------------+
 ```
 
 ### Service Breakdown
@@ -56,8 +50,8 @@
 | Component | Visibility | Responsibility |
 | :--- | :--- | :--- |
 | **`app/web`** | Public (Cloudflare Pages) | Renders the bolted-steel switchboard console, three analog chamber gauges, Engineer's Field Manual, and interactive distributed trace waterfall viewer. |
-| **`switchboard-room`** | Public (`allUsers` invoker) | Public API gateway. Exposes `/health` and `/api/*`, forwards requests to `chime-regulator` with OIDC tokens when `ENV=prod` or runs standalone when `CHIME_REGULATOR_MODE=mock`, strips `gauge.*` attributes before browser delivery, and flushes OTel spans. |
-| **`chime-regulator`** | Internal (IAM-restricted) | Core puzzle orchestrator. Computes `StageState` and `GaugeReadings`, invokes `escapement-gear` (`ESCAPEMENT_GEAR_URL`, mockable via `ESCAPEMENT_GEAR_MODE=mock`) and `pendulum-cache` (`PENDULUM_CACHE_URL`, default `http://localhost:8003`) with OIDC tokens when `ENV=prod` and `DOWNSTREAM_TIMEOUT_SECONDS` (default `5.0`), assembles `TraceWaterfall` payloads, and maintains the rolling 5-trace history per session. |
+| **`switchboard-room`** | Public (`allUsers` invoker) | Public API gateway and session orchestrator. Exposes `/health` and `/api/*`. Evaluates stage puzzle rules, computes `StageState` and `GaugeReadings`, and assembles `TraceWaterfall` payloads. Invokes `pendulum-cache` (`PENDULUM_CACHE_URL`, default `http://localhost:8003`, mockable via `PENDULUM_CACHE_MODE=mock`), `escapement-gear` (`ESCAPEMENT_GEAR_URL`, default `http://localhost:8002`, mockable via `ESCAPEMENT_GEAR_MODE=mock`), and `chime-regulator` (`CHIME_REGULATOR_URL`, default `http://localhost:8001`, mockable via `CHIME_REGULATOR_MODE=mock`) with OIDC tokens when `ENV=prod` and `DOWNSTREAM_TIMEOUT_SECONDS` (default `5.0`). Degrades gracefully if `chime-regulator` fails, strips `gauge.*` attributes before browser delivery, and flushes OTel spans. |
+| **`chime-regulator`** | Internal (IAM-restricted) | Trace indexer and retriever over Redis (`REDIS_URL`). Exposes `/health` (`/healthz`), `POST /internal/traces/{session_id}`, and `GET /internal/traces/{session_id}`. Maintains the rolling `TRACE_HISTORY_LIMIT` (default `5`) `TraceWaterfall` snapshots per session with `TRACE_TTL_SECONDS` (default `3600`), and flushes OTel spans per request. |
 | **`escapement-gear`** | Internal (IAM-restricted) | Mechanical timing simulator. Exposes `/health` and `/internal/tick`; models cold-start (`COLD_START_DELAY_MS`, default `750`) and warm baseline (`WARM_BASELINE_DELAY_MS`, default `35`) penalties (Stage 1), detuned resonance latency (Stage 2), and hidden counterweight load attributes (Stage 4); and flushes OTel spans per request. |
 | **`pendulum-cache`** | Internal (IAM-restricted) | Persistence boundary over Redis (`REDIS_URL`). Exposes `/health` (`/healthz`) and `/internal/state/{session_id}`; stores `CachedSessionState` with bounded TTL (`SESSION_TTL_SECONDS`, default `3600`), staggered per-target TTL keys (Stage 3), and circuit-breaker fault flags (Stage 5); and flushes OTel spans per request. |
 
@@ -68,38 +62,40 @@
 ### Session Initialization & Stage Progression (`POST /api/session`)
 
 1. `app/web` calls `POST /api/session` on startup (with `session_id: null` or a stored `session_id`) or when the player clicks **NEXT STAGE** inside the Field Manual (`{ session_id, advance_stage: true }`).
-2. `switchboard-room` forwards the session request to `chime-regulator` (`POST /internal/session`).
-3. `chime-regulator` queries `pendulum-cache` (`GET /internal/state/{session_id}`):
+2. `switchboard-room` queries `pendulum-cache` (`GET /internal/state/{session_id}`):
    * If no session exists, a fresh session is initialized at `stage_id = 1` and persisted via `POST /internal/state/{session_id}`.
-   * If `advance_stage: true` and `stage_completed == true` (with `stage_id < 5`), `stage_id` increments to `N + 1`, stage-specific flags (`stage_completed`, `warm_targets`, `calibrated_targets`, `calibration_values`) reset, and the updated state is saved.
-4. `switchboard-room` returns the `SessionResponse` containing `state`, `gauges`, and `recent_traces` (with `gauge.*` attributes stripped).
+   * If `advance_stage: true` and `stage_completed == true` (with `stage_id < 5`), `stage_id` increments to `N + 1`, stage-specific flags (`stage_completed`, `warm_targets`, `calibrated_targets`, `calibration_values`) reset, and the updated state is saved via `POST /internal/state/{session_id}`.
+3. `switchboard-room` fetches recent traces from `chime-regulator` (`GET /internal/traces/{session_id}`), degrading gracefully to an empty list if `chime-regulator` fails.
+4. `switchboard-room` strips `gauge.*` attributes, flushes OTel spans, and returns the `SessionResponse` containing `state`, `gauges`, and `recent_traces`.
 
 ### Control Action Execution (`POST /api/action`)
 
 ```text
-Browser          switchboard-room      chime-regulator      pendulum-cache      escapement-gear
+Browser          switchboard-room      pendulum-cache      escapement-gear      chime-regulator
   |                     |                     |                   |                    |
   |-- POST /api/action >|                     |                   |                    |
-  |                     |-- /internal/regulate>|                  |                    |
-  |                     |                     |-- GET /state ---->|                    |
-  |                     |                     |<-- CachedState ---|                    |
+  |                     |-- GET /state ------>|                   |                    |
+  |                     |<-- CachedState -----|                   |                    |
   |                     |                     |                   |                    |
-  |                     |                     |-- POST /internal/tick ---------------->|
-  |                     |                     |<-- InternalTickResponse (span) --------|
+  |                     |-- POST /internal/tick ----------------->|                    |
+  |                     |<-- InternalTickResponse (span) ---------|                    |
   |                     |                     |                   |                    |
-  |                     |                     |-- POST /state --->|                    |
-  |                     |                     |<-- SavedState ----|                    |
-  |                     |<-- ActionResponse --|                   |                    |
+  |                     |-- POST /state ----->|                   |                    |
+  |                     |<-- SavedState ------|                   |                    |
+  |                     |                     |                   |                    |
+  |                     |-- POST /internal/traces/{id} ------------------------------->|
+  |                     |<-- TracesResponse -------------------------------------------|
   |                     | (strip gauge.*)     |                   |                    |
   |                     | (flush OTel spans)  |                   |                    |
   |<-- 200 OK ----------|                     |                   |                    |
 ```
 
-1. **Ingress (`switchboard-room`):** Receives `{ session_id, stage_id, action, target, value }` (`PROBE`, `CALIBRATE`, `ENGAGE`, or `RESET`) and invokes `POST /internal/regulate` on `chime-regulator`.
-2. **State Lookup (`chime-regulator` -> `pendulum-cache`):** Fetches current session warmup, calibration values, TTL metadata, and circuit-breaker state.
-3. **Mechanical Simulation (`chime-regulator` -> `escapement-gear`):** Invokes `POST /internal/tick` to compute stage-specific timing, synthetic latency, and diagnostic span attributes.
-4. **Rule Evaluation & Persistence:** `chime-regulator` evaluates win/fault conditions, updates analog gauge needles (`mains_tension`, `resonance_drag`, `reserve_pressure`), persists the new state in `pendulum-cache`, and records the assembled `TraceWaterfall` in the session's rolling 5-trace buffer.
-5. **Sanitization & Flush (`switchboard-room`):** Strips all `gauge.*` keys from every span's `attributes` dictionary before returning `ActionResponse` to the browser, and explicitly flushes the OpenTelemetry `TracerProvider` so Cloud Run does not drop spans after freezing CPU post-response.
+1. **Ingress (`switchboard-room`):** Receives `{ session_id, stage_id, action, target, value }` (`PROBE`, `CALIBRATE`, `ENGAGE`, or `RESET`).
+2. **State Lookup (`switchboard-room` -> `pendulum-cache`):** Fetches current session warmup, calibration values, TTL metadata, and circuit-breaker state via `GET /internal/state/{session_id}`.
+3. **Mechanical Simulation (`switchboard-room` -> `escapement-gear`):** Invokes `POST /internal/tick` to compute stage-specific timing, synthetic latency, and diagnostic span attributes.
+4. **Rule Evaluation & Persistence (`switchboard-room` -> `pendulum-cache`):** `switchboard-room` evaluates win/fault conditions, updates analog gauge needles (`mains_tension`, `resonance_drag`, `reserve_pressure`), assembles the `TraceWaterfall`, and persists the new state via `POST /internal/state/{session_id}`.
+5. **Trace Indexing (`switchboard-room` -> `chime-regulator`):** Posts the `TraceWaterfall` to `POST /internal/traces/{session_id}`; if indexing fails, marks the `chime-regulator` span as `ERROR` (`trace.indexed = false`) and appends a warning to `chamber_logs` without failing the action.
+6. **Sanitization & Flush (`switchboard-room`):** Strips all `gauge.*` keys from every span's `attributes` dictionary before returning `ActionResponse` to the browser, and explicitly flushes the OpenTelemetry `TracerProvider` so Cloud Run does not drop spans after freezing CPU post-response.
 
 ---
 
@@ -134,7 +130,7 @@ Browser          switchboard-room      chime-regulator      pendulum-cache      
   * `clocktower.littlefuzzydinos.com` serves the static Vite bundle from Cloudflare Pages and routes `/api/*` requests directly to the public `switchboard-room` Cloud Run URL.
 * **Compute Isolation (`Google Cloud Run`):**
   * All four services run in a single GCP region with `min_instances = 0` (scale-to-zero) and minimal CPU/memory allocations.
-  * Only `switchboard-room` allows unauthenticated public ingress (`allUsers`). `chime-regulator`, `escapement-gear`, and `pendulum-cache` enforce IAM authentication (`roles/run.invoker` granted exclusively to calling service accounts) and internal/cloud-only ingress.
+  * Only `switchboard-room` allows unauthenticated public ingress (`allUsers`). `chime-regulator`, `escapement-gear`, and `pendulum-cache` enforce IAM authentication (`roles/run.invoker` granted exclusively to the `switchboard-room` service account) and internal/cloud-only ingress.
 * **Container Registry & CI/CD (`Artifact Registry` + `GitHub Actions`):**
   * Multi-stage `uv` (`0.6-python3.12-alpine`) + `python:3.12-alpine` builds (non-editable `.venv` with bytecode pruning) keep each service image under ~75 MB (~250 MB total across all four services).
   * A single-region Artifact Registry repository with a cleanup policy retaining only the latest 2 image tags per service keeps storage under the 500 MB free tier and ensures intra-region image pulls incur $0 egress.
