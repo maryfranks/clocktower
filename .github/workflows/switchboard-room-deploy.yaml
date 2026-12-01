@@ -6,7 +6,7 @@ on:
       - main
     paths:
       - "services/switchboard-room/**"
-      - ".github/workflows/deploy-switchboard-room.yaml"
+      - ".github/workflows/switchboard-room-deploy.yaml"
 
 permissions:
   contents: read
