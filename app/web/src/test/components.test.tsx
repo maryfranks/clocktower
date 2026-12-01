@@ -145,6 +145,7 @@ describe("UI Components", () => {
       />,
     );
 
+    expect(screen.getByText(s.state.manual.real_world_parallel.title)).toBeInTheDocument();
     expect(screen.getByText(s.state.manual.how_to_play[0]!)).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: "STAGE HINTS" })[0]!);
     expect(onTab).toHaveBeenCalledWith("hints");

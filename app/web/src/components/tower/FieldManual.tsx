@@ -62,7 +62,9 @@ export function FieldManual({
           <h2 className="mt-2 text-3xl font-medium leading-tight tracking-tight text-ink-950">
             {manual.stage_title}
           </h2>
-          <p className="mt-1 text-lg font-light italic text-ink-500">Scale-to-zero cold starts</p>
+          <p className="mt-1 text-lg font-light italic text-ink-500">
+            {manual.real_world_parallel.title}
+          </p>
           <hr className="my-5 border-paper-800" />
           {completed && (
             <div
