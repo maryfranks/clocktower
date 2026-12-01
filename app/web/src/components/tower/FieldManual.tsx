@@ -62,7 +62,9 @@ export function FieldManual({
           <h2 className="mt-2 text-3xl font-medium leading-tight tracking-tight text-ink-950">
             {manual.stage_title}
           </h2>
-          <p className="mt-1 text-lg font-light italic text-ink-500">Scale-to-zero cold starts</p>
+          <p className="mt-1 text-lg font-light italic text-ink-500">
+            {manual.real_world_parallel.title}
+          </p>
           <hr className="my-5 border-paper-800" />
           {completed && (
             <div
@@ -97,9 +99,10 @@ export function FieldManual({
           <div className="flex justify-end border-t border-paper-700 px-6 py-3">
             <Button
               variant="hardware"
-              onClick={onNextStage}
-              disabled={advancing}
-              className="h-11 px-6 font-mono text-xs uppercase tracking-[0.16em]"
+              onClick={stageId === 1 || advancing ? undefined : onNextStage}
+              disabled={stageId === 1 || advancing}
+              aria-disabled={stageId === 1 || advancing}
+              className="h-11 px-6 font-mono text-xs uppercase tracking-[0.16em] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {advancing ? "WINDING…" : "NEXT STAGE"}
             </Button>

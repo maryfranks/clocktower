@@ -145,6 +145,7 @@ describe("UI Components", () => {
       />,
     );
 
+    expect(screen.getByText(s.state.manual.real_world_parallel.title)).toBeInTheDocument();
     expect(screen.getByText(s.state.manual.how_to_play[0]!)).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: "STAGE HINTS" })[0]!);
     expect(onTab).toHaveBeenCalledWith("hints");
@@ -188,8 +189,27 @@ describe("UI Components", () => {
       />,
     );
     expect(screen.getByText("STAGE LOGGED COMPLETE")).toBeInTheDocument();
-    const nextBtn = screen.getByRole("button", { name: "NEXT STAGE" });
-    fireEvent.click(nextBtn);
+    const stage1NextBtn = screen.getByRole("button", { name: "NEXT STAGE" });
+    expect(stage1NextBtn).toBeDisabled();
+    expect(stage1NextBtn).toHaveClass("disabled:opacity-50", "disabled:cursor-not-allowed");
+    fireEvent.click(stage1NextBtn);
+    fireEvent.keyDown(stage1NextBtn, { key: "Enter" });
+    expect(onNextStage).not.toHaveBeenCalled();
+
+    rerender(
+      <FieldManual
+        manual={s.state.manual}
+        tab="parallel"
+        onTab={onTab}
+        completed={true}
+        stageId={2}
+        onNextStage={onNextStage}
+        advancing={false}
+      />,
+    );
+    const stage2NextBtn = screen.getByRole("button", { name: "NEXT STAGE" });
+    expect(stage2NextBtn).toBeEnabled();
+    fireEvent.click(stage2NextBtn);
     expect(onNextStage).toHaveBeenCalledOnce();
 
     rerender(
