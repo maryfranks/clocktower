@@ -37,8 +37,7 @@ def create_app(
     app.state.timing_engine = engine
 
     @app.get("/health")
-    @app.get("/healthz")
-    async def healthz() -> dict[str, str]:
+    async def health() -> dict[str, str]:
         return {"status": "ok"}
 
     @app.post("/internal/tick", response_model=InternalTickResponse)

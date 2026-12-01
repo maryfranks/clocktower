@@ -34,9 +34,9 @@ def async_client(span_exporter: InMemorySpanExporter) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=transport, base_url="http://testserver")
 
 
-async def test_healthz_returns_200(async_client: httpx.AsyncClient) -> None:
+async def test_health_returns_200(async_client: httpx.AsyncClient) -> None:
     async with async_client as client:
-        resp = await client.get("/healthz")
+        resp = await client.get("/health")
 
     assert resp.status_code == 200
     assert resp.json() == {"status": "ok"}
