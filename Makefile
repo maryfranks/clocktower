@@ -2,12 +2,14 @@
 	frontend frontend-lint frontend-typecheck frontend-test frontend-build \
 	switchboard switchboard-lint switchboard-format switchboard-format-check switchboard-typecheck switchboard-test \
 	chime chime-regulator chime-regulator-lint chime-regulator-format chime-regulator-format-check chime-regulator-typecheck chime-regulator-test \
-	escapement escapement-gear escapement-gear-lint escapement-gear-format escapement-gear-format-check escapement-gear-typecheck escapement-gear-test
+	escapement escapement-gear escapement-gear-lint escapement-gear-format escapement-gear-format-check escapement-gear-typecheck escapement-gear-test \
+	pendulum pendulum-cache pendulum-cache-lint pendulum-cache-format pendulum-cache-format-check pendulum-cache-typecheck pendulum-cache-test
 
 WEB_DIR := app/web
 SWITCHBOARD_DIR := services/switchboard-room
 CHIME_DIR := services/chime-regulator
 ESCAPEMENT_DIR := services/escapement-gear
+PENDULUM_DIR := services/pendulum-cache
 
 help:
 	@echo "Available targets:"
@@ -23,7 +25,7 @@ help:
 	@echo "  chime-regulator-{lint,format,format-check,typecheck,test}"
 	@echo "  escapement-gear-{lint,format,format-check,typecheck,test}"
 
-all: frontend switchboard chime-regulator escapement-gear
+all: frontend switchboard chime-regulator escapement-gear pendulum-cache
 check: all
 test: all
 
@@ -97,3 +99,22 @@ escapement-gear-typecheck:
 
 escapement-gear-test:
 	uv run --directory $(ESCAPEMENT_DIR) pytest
+
+# --- Pendulum Cache (services/pendulum-cache) ---
+pendulum: pendulum-cache
+pendulum-cache: pendulum-cache-lint pendulum-cache-format-check pendulum-cache-typecheck pendulum-cache-test
+
+pendulum-cache-lint:
+	uv run --directory $(PENDULUM_DIR) ruff check .
+
+pendulum-cache-format:
+	uv run --directory $(PENDULUM_DIR) ruff format .
+
+pendulum-cache-format-check:
+	uv run --directory $(PENDULUM_DIR) ruff format --check .
+
+pendulum-cache-typecheck:
+	uv run --directory $(PENDULUM_DIR) mypy src tests
+
+pendulum-cache-test:
+	uv run --directory $(PENDULUM_DIR) pytest
