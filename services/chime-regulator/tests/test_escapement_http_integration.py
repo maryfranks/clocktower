@@ -16,7 +16,6 @@ from chime_regulator.auth import OidcAuthHeaderProvider
 from chime_regulator.clients import (
     HttpEscapementGearClient,
     MockEscapementGearClient,
-    MockPendulumCacheClient,
 )
 from chime_regulator.config import Settings
 from chime_regulator.main import create_app
@@ -31,9 +30,25 @@ async def fake_redis() -> AsyncGenerator[fakeredis.aioredis.FakeRedis, None]:
     await client.aclose()
 
 
+class _InMemoryCacheClient:
+    def __init__(self, initial_states: dict[str, CachedSessionState] | None = None) -> None:
+        self._states: dict[str, CachedSessionState] = {
+            sid: state.model_copy(deep=True) for sid, state in (initial_states or {}).items()
+        }
+
+    async def get_state(self, session_id: str) -> CachedSessionState | None:
+        state = self._states.get(session_id)
+        return state.model_copy(deep=True) if state is not None else None
+
+    async def set_state(self, session_id: str, state: CachedSessionState) -> CachedSessionState:
+        stored = state.model_copy(deep=True)
+        self._states[session_id] = stored
+        return stored.model_copy(deep=True)
+
+
 @pytest.fixture
-def cache_client() -> MockPendulumCacheClient:
-    return MockPendulumCacheClient(
+def cache_client() -> _InMemoryCacheClient:
+    return _InMemoryCacheClient(
         initial_states={
             "sess-http": CachedSessionState(
                 session_id="sess-http",
@@ -119,7 +134,7 @@ async def test_http_escapement_client_oidc_local_vs_prod() -> None:
 
 async def test_http_escapement_client_enforces_per_hop_timeout(
     fake_redis: fakeredis.aioredis.FakeRedis,
-    cache_client: MockPendulumCacheClient,
+    cache_client: _InMemoryCacheClient,
 ) -> None:
     observed_timeouts: list[object] = []
 
@@ -176,7 +191,7 @@ async def test_http_escapement_client_enforces_per_hop_timeout(
 
 async def test_regulate_merges_http_escapement_child_span_into_waterfall(
     fake_redis: fakeredis.aioredis.FakeRedis,
-    cache_client: MockPendulumCacheClient,
+    cache_client: _InMemoryCacheClient,
 ) -> None:
     exporter = InMemorySpanExporter()
     provider = TracerProvider()

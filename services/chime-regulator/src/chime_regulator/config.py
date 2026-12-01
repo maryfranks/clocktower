@@ -20,6 +20,7 @@ class Settings:
     trace_ttl_seconds: int = 3600
     escapement_gear_url: str = "http://localhost:8002"
     escapement_gear_mode: DownstreamMode = "http"
+    pendulum_cache_url: str = "http://localhost:8003"
     downstream_timeout_seconds: float = 5.0
     otel_service_name: str = "chime-regulator"
     otel_exporter_otlp_endpoint: str | None = None
@@ -43,6 +44,7 @@ def load_settings() -> Settings:
         trace_ttl_seconds=int(os.getenv("TRACE_TTL_SECONDS", "3600")),
         escapement_gear_url=os.getenv("ESCAPEMENT_GEAR_URL", "http://localhost:8002").rstrip("/"),
         escapement_gear_mode=escapement_mode,
+        pendulum_cache_url=os.getenv("PENDULUM_CACHE_URL", "http://localhost:8003").rstrip("/"),
         downstream_timeout_seconds=float(timeout_raw),
         otel_service_name=os.getenv("OTEL_SERVICE_NAME", "chime-regulator"),
         otel_exporter_otlp_endpoint=os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT") or None,

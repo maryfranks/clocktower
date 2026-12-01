@@ -13,8 +13,8 @@ from chime_regulator.auth import OidcAuthHeaderProvider
 from chime_regulator.clients import (
     EscapementGearClient,
     HttpEscapementGearClient,
+    HttpPendulumCacheClient,
     MockEscapementGearClient,
-    MockPendulumCacheClient,
     PendulumCacheClient,
 )
 from chime_regulator.config import Settings, load_settings
@@ -41,6 +41,45 @@ from chime_regulator.telemetry import (
 from chime_regulator.trace_store import RedisTraceStore, TraceStore
 
 
+async def _get_cached_state(
+    cache: PendulumCacheClient,
+    session_id: str,
+) -> CachedSessionState | None:
+    """Fetch session state from pendulum-cache, mapping HTTP errors to 502/504."""
+    try:
+        return await cache.get_state(session_id)
+    except httpx.TimeoutException as exc:
+        raise HTTPException(
+            status_code=504,
+            detail="Upstream pendulum-cache request timed out",
+        ) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Upstream pendulum-cache request failed",
+        ) from exc
+
+
+async def _set_cached_state(
+    cache: PendulumCacheClient,
+    session_id: str,
+    state: CachedSessionState,
+) -> CachedSessionState:
+    """Persist session state to pendulum-cache, mapping HTTP errors to 502/504."""
+    try:
+        return await cache.set_state(session_id, state)
+    except httpx.TimeoutException as exc:
+        raise HTTPException(
+            status_code=504,
+            detail="Upstream pendulum-cache request timed out",
+        ) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Upstream pendulum-cache request failed",
+        ) from exc
+
+
 def create_app(
     settings: Settings | None = None,
     cache_client: PendulumCacheClient | None = None,
@@ -50,7 +89,14 @@ def create_app(
 ) -> FastAPI:
     """Create and configure the chime-regulator FastAPI application."""
     cfg = settings or load_settings()
-    cache = cache_client or MockPendulumCacheClient()
+    if cache_client is not None:
+        cache: PendulumCacheClient = cache_client
+    else:
+        cache = HttpPendulumCacheClient(
+            base_url=cfg.pendulum_cache_url,
+            auth_provider=OidcAuthHeaderProvider(env=cfg.env),
+            timeout_seconds=cfg.downstream_timeout_seconds,
+        )
     if escapement_client is not None:
         escapement = escapement_client
     elif cfg.escapement_gear_mode == "mock":
@@ -97,7 +143,9 @@ def create_app(
         try:
             with tracer.start_as_current_span("chime_regulator.session") as otel_span:
                 existing = (
-                    await cache.get_state(req.session_id) if req.session_id is not None else None
+                    await _get_cached_state(cache, req.session_id)
+                    if req.session_id is not None
+                    else None
                 )
                 if existing is None:
                     session_id = req.session_id or f"sess-{uuid4().hex[:12]}"
@@ -109,7 +157,7 @@ def create_app(
                         calibration_values={},
                         stage_completed=False,
                     )
-                    await cache.set_state(session_id, cached)
+                    await _set_cached_state(cache, session_id, cached)
                     logs = ["Stage 1 initialized. Downstream services are dormant."]
                 else:
                     cached = existing
@@ -123,7 +171,7 @@ def create_app(
                             calibration_values={},
                             stage_completed=False,
                         )
-                        await cache.set_state(cached.session_id, cached)
+                        await _set_cached_state(cache, cached.session_id, cached)
                         logs = [f"Advanced to Stage {cached.stage_id}."]
 
                 gauges = initial_gauges_for_state(cached)
@@ -156,7 +204,7 @@ def create_app(
                 otel_span.set_attribute("action.target", body.target)
                 otel_span.set_attribute("action.value", body.value)
 
-                cached = await cache.get_state(body.session_id)
+                cached = await _get_cached_state(cache, body.session_id)
                 if cached is None:
                     raise HTTPException(
                         status_code=404,
@@ -193,7 +241,7 @@ def create_app(
                     value=body.value,
                     tick_resp=tick_resp,
                 )
-                await cache.set_state(body.session_id, updated_cached)
+                await _set_cached_state(cache, body.session_id, updated_cached)
 
                 span_ctx = otel_span.get_span_context()
                 trace_id = f"{span_ctx.trace_id:032x}" if span_ctx.trace_id != 0 else uuid4().hex
@@ -229,7 +277,7 @@ def create_app(
         try:
             with tracer.start_as_current_span("chime_regulator.traces") as otel_span:
                 otel_span.set_attribute("session.id", session_id)
-                cached = await cache.get_state(session_id)
+                cached = await _get_cached_state(cache, session_id)
                 traces = await store.get_traces(session_id)
                 if cached is None and not traces:
                     raise HTTPException(
