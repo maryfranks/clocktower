@@ -1,4 +1,4 @@
-"""Downstream client protocols and Stage 1 mocks for pendulum-cache and escapement-gear."""
+"""Downstream client protocols and HTTP/mock clients for pendulum-cache and escapement-gear."""
 
 from __future__ import annotations
 
@@ -38,24 +38,49 @@ class EscapementGearClient(Protocol):
         ...
 
 
-class MockPendulumCacheClient:
-    """In-memory mock of pendulum-cache for Stage 1 regulation."""
+class HttpPendulumCacheClient:
+    """HTTP downstream client for pendulum-cache with OIDC and W3C traceparent."""
 
-    def __init__(self, initial_states: dict[str, CachedSessionState] | None = None) -> None:
-        self._states: dict[str, CachedSessionState] = {
-            sid: state.model_copy(deep=True) for sid, state in (initial_states or {}).items()
-        }
+    def __init__(
+        self,
+        base_url: str,
+        auth_provider: AuthHeaderProvider,
+        timeout_seconds: float = 5.0,
+        http_client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self._base_url = base_url.rstrip("/")
+        self._auth_provider = auth_provider
+        self._timeout = timeout_seconds
+        self._http_client = http_client
 
     async def get_state(self, session_id: str) -> CachedSessionState | None:
-        """Return a copy of cached session state or None if missing."""
-        state = self._states.get(session_id)
-        return state.model_copy(deep=True) if state is not None else None
+        """Invoke GET /internal/state/{session_id} on pendulum-cache."""
+        headers = self._auth_provider.get_headers(self._base_url)
+        propagate.inject(headers)
+        async with _AsyncClientContext(self._http_client, self._timeout) as client:
+            response = await client.get(
+                f"{self._base_url}/internal/state/{session_id}",
+                headers=headers,
+                timeout=self._timeout,
+            )
+            if response.status_code == 404:
+                return None
+            response.raise_for_status()
+            return CachedSessionState.model_validate(response.json())
 
     async def set_state(self, session_id: str, state: CachedSessionState) -> CachedSessionState:
-        """Store a copy of the session state and return it."""
-        stored = state.model_copy(deep=True)
-        self._states[session_id] = stored
-        return stored.model_copy(deep=True)
+        """Invoke POST /internal/state/{session_id} on pendulum-cache."""
+        headers = self._auth_provider.get_headers(self._base_url)
+        propagate.inject(headers)
+        async with _AsyncClientContext(self._http_client, self._timeout) as client:
+            response = await client.post(
+                f"{self._base_url}/internal/state/{session_id}",
+                json=state.model_dump(mode="json"),
+                headers=headers,
+                timeout=self._timeout,
+            )
+            response.raise_for_status()
+            return CachedSessionState.model_validate(response.json())
 
 
 class MockEscapementGearClient:

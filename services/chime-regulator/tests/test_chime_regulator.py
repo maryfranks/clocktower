@@ -12,7 +12,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from redis.exceptions import ConnectionError as RedisConnectionError
 
-from chime_regulator.clients import MockEscapementGearClient, MockPendulumCacheClient
+from chime_regulator.clients import MockEscapementGearClient
 from chime_regulator.config import Settings
 from chime_regulator.main import create_app
 from chime_regulator.models import (
@@ -67,9 +67,25 @@ async def fake_redis() -> AsyncGenerator[fakeredis.aioredis.FakeRedis, None]:
     await client.aclose()
 
 
+class _InMemoryCacheClient:
+    def __init__(self, initial_states: dict[str, CachedSessionState] | None = None) -> None:
+        self._states: dict[str, CachedSessionState] = {
+            sid: state.model_copy(deep=True) for sid, state in (initial_states or {}).items()
+        }
+
+    async def get_state(self, session_id: str) -> CachedSessionState | None:
+        state = self._states.get(session_id)
+        return state.model_copy(deep=True) if state is not None else None
+
+    async def set_state(self, session_id: str, state: CachedSessionState) -> CachedSessionState:
+        stored = state.model_copy(deep=True)
+        self._states[session_id] = stored
+        return stored.model_copy(deep=True)
+
+
 @pytest.fixture
-def cache_client() -> MockPendulumCacheClient:
-    return MockPendulumCacheClient(
+def cache_client() -> _InMemoryCacheClient:
+    return _InMemoryCacheClient(
         initial_states={
             "sess-1": CachedSessionState(
                 session_id="sess-1",
@@ -86,7 +102,7 @@ def cache_client() -> MockPendulumCacheClient:
 @pytest.fixture
 def async_client(
     fake_redis: fakeredis.aioredis.FakeRedis,
-    cache_client: MockPendulumCacheClient,
+    cache_client: _InMemoryCacheClient,
     span_exporter: InMemorySpanExporter,
 ) -> httpx.AsyncClient:
     provider = TracerProvider()
@@ -301,7 +317,7 @@ async def test_redis_trace_store_caps_at_5_newest_first(
 
 
 async def test_graceful_degradation_when_redis_indexing_fails(
-    cache_client: MockPendulumCacheClient,
+    cache_client: _InMemoryCacheClient,
     span_exporter: InMemorySpanExporter,
 ) -> None:
     provider = TracerProvider()
