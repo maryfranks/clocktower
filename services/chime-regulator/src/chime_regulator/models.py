@@ -18,14 +18,6 @@ SpanStatus = Literal["OK", "ERROR"]
 AttributeValue = bool | int | float | str
 
 
-class GaugeReadings(BaseModel):
-    """Analog chamber gauge readings (0-100)."""
-
-    mains_tension: float = Field(ge=0, le=100)
-    resonance_drag: float = Field(ge=0, le=100)
-    reserve_pressure: float = Field(ge=0, le=100)
-
-
 class Span(BaseModel):
     """Single structured span inside a trace waterfall."""
 
@@ -40,7 +32,7 @@ class Span(BaseModel):
 
 
 class TraceWaterfall(BaseModel):
-    """Distributed trace waterfall returned to the UI."""
+    """Distributed trace waterfall indexed for a session."""
 
     trace_id: str
     timestamp: datetime
@@ -51,103 +43,8 @@ class TraceWaterfall(BaseModel):
     spans: list[Span]
 
 
-class RealWorldParallel(BaseModel):
-    """Educational observability parallel for a puzzle stage."""
-
-    title: str
-    summary: str
-    completion_takeaway: str
-
-
-class FieldManualContent(BaseModel):
-    """Engineer's Field Manual content for the active stage."""
-
-    stage_title: str
-    how_to_play: list[str]
-    stage_hints: list[str]
-    real_world_parallel: RealWorldParallel
-
-
-class StageState(BaseModel):
-    """Current stage puzzle state and operator controls."""
-
-    stage_id: int = Field(ge=1, le=5)
-    stage_completed: bool
-    targets: list[SubsystemTarget]
-    selected_target: SubsystemTarget
-    slider_value: int = Field(ge=0, le=100, multiple_of=5)
-    chamber_logs: list[str]
-    manual: FieldManualContent
-
-
-class SessionRequest(BaseModel):
-    """Request body for POST /internal/session."""
-
-    session_id: str | None = None
-    advance_stage: bool = False
-
-
-class SessionResponse(BaseModel):
-    """Response body for POST /internal/session."""
-
-    session_id: str
-    state: StageState
-    gauges: GaugeReadings
-    recent_traces: list[TraceWaterfall]
-
-
 class TracesResponse(BaseModel):
-    """Response body for GET /internal/traces/{session_id}."""
+    """Response body for POST and GET /internal/traces/{session_id}."""
 
     session_id: str
     traces: list[TraceWaterfall] = Field(max_length=5)
-
-
-class CachedSessionState(BaseModel):
-    """Session state persisted in pendulum-cache."""
-
-    session_id: str
-    stage_id: int = Field(ge=1, le=5)
-    warm_targets: list[SubsystemTarget]
-    calibrated_targets: list[SubsystemTarget]
-    calibration_values: dict[str, int] = Field(default_factory=dict)
-    stage_completed: bool
-
-
-class InternalRegulateRequest(BaseModel):
-    """Internal request received by POST /internal/regulate."""
-
-    session_id: str
-    stage_id: int = Field(ge=1, le=5)
-    action: ControlAction
-    target: SubsystemTarget
-    value: int = Field(ge=0, le=100, multiple_of=5)
-
-
-class InternalRegulateResponse(BaseModel):
-    """Internal response returned by POST /internal/regulate."""
-
-    state: StageState
-    gauges: GaugeReadings
-    latest_trace: TraceWaterfall
-
-
-class InternalTickRequest(BaseModel):
-    """Internal request sent to escapement-gear POST /internal/tick."""
-
-    session_id: str
-    stage_id: int = Field(ge=1, le=5)
-    action: ControlAction
-    target: SubsystemTarget
-    value: int = Field(ge=0, le=100, multiple_of=5)
-    is_warm: bool
-
-
-class InternalTickResponse(BaseModel):
-    """Internal response returned by escapement-gear POST /internal/tick."""
-
-    duration_ms: int = Field(ge=0)
-    cold_start: bool
-    status: SpanStatus
-    message: str
-    span: Span

@@ -35,6 +35,14 @@ spec:
               value: http
             - name: CHIME_REGULATOR_URL
               value: ${CHIME_REGULATOR_URL}
+            - name: ESCAPEMENT_GEAR_MODE
+              value: http
+            - name: ESCAPEMENT_GEAR_URL
+              value: ${ESCAPEMENT_GEAR_URL}
+            - name: PENDULUM_CACHE_MODE
+              value: http
+            - name: PENDULUM_CACHE_URL
+              value: ${PENDULUM_CACHE_URL}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: https://collector.littlefuzzydinos.com/v1/traces
           startupProbe:

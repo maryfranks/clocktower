@@ -8,31 +8,10 @@ from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExport
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
-from opentelemetry.trace import Span as OtelSpan
 
 from chime_regulator.config import Settings
-from chime_regulator.models import GaugeReadings, TraceWaterfall
 
 logger = logging.getLogger(__name__)
-
-GAUGE_PREFIX = "gauge."
-
-
-def record_gauge_attributes(
-    otel_span: OtelSpan,
-    gauges: GaugeReadings,
-    waterfall: TraceWaterfall | None = None,
-) -> None:
-    """Attach gauge.* telemetry attributes to an OpenTelemetry span prior to export."""
-    otel_span.set_attribute("gauge.mains_tension", gauges.mains_tension)
-    otel_span.set_attribute("gauge.resonance_drag", gauges.resonance_drag)
-    otel_span.set_attribute("gauge.reserve_pressure", gauges.reserve_pressure)
-    if waterfall is None:
-        return
-    for span in waterfall.spans:
-        for key, value in span.attributes.items():
-            if key.startswith(GAUGE_PREFIX):
-                otel_span.set_attribute(key, value)
 
 
 def create_tracer_provider(settings: Settings) -> TracerProvider:
