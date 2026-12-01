@@ -70,8 +70,9 @@ jobs:
         env:
           CHIME_REGULATOR_IMAGE: ${{ steps.build.outputs.image_uri }}
           ESCAPEMENT_GEAR_URL: ${{ vars.ESCAPEMENT_GEAR_URL }}
+          PENDULUM_CACHE_URL: ${{ vars.PENDULUM_CACHE_URL }}
         run: |
-          envsubst '${GCP_REGION} ${GCP_PROJECT_NUMBER} ${CHIME_REGULATOR_RUNTIME_SA} ${CHIME_REGULATOR_IMAGE} ${ESCAPEMENT_GEAR_URL}' < deploy/service.yaml > /tmp/service.rendered.yaml
+          envsubst '${GCP_REGION} ${GCP_PROJECT_NUMBER} ${CHIME_REGULATOR_RUNTIME_SA} ${CHIME_REGULATOR_IMAGE} ${ESCAPEMENT_GEAR_URL} ${PENDULUM_CACHE_URL}' < deploy/service.yaml > /tmp/service.rendered.yaml
           gcloud run services replace /tmp/service.rendered.yaml \
             --project="${GCP_PROJECT_ID}" \
             --region="${GCP_REGION}"
