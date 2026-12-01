@@ -57,9 +57,9 @@
 | :--- | :--- | :--- |
 | **`app/web`** | Public (Cloudflare Pages) | Renders the bolted-steel switchboard console, three analog chamber gauges, Engineer's Field Manual, and interactive distributed trace waterfall viewer. |
 | **`switchboard-room`** | Public (`allUsers` invoker) | Public API gateway. Exposes `/health` and `/api/*`, forwards requests to `chime-regulator` with OIDC tokens when `ENV=prod` or runs standalone when `CHIME_REGULATOR_MODE=mock`, strips `gauge.*` attributes before browser delivery, and flushes OTel spans. |
-| **`chime-regulator`** | Internal (IAM-restricted) | Core puzzle orchestrator. Computes `StageState` and `GaugeReadings`, invokes `escapement-gear` via `ESCAPEMENT_GEAR_URL` with OIDC tokens when `ENV=prod` and `DOWNSTREAM_TIMEOUT_SECONDS` (default `5.0`) or runs with a mock when `ESCAPEMENT_GEAR_MODE=mock`, assembles `TraceWaterfall` payloads, and maintains the rolling 5-trace history per session. |
+| **`chime-regulator`** | Internal (IAM-restricted) | Core puzzle orchestrator. Computes `StageState` and `GaugeReadings`, invokes `escapement-gear` (`ESCAPEMENT_GEAR_URL`, mockable via `ESCAPEMENT_GEAR_MODE=mock`) and `pendulum-cache` (`PENDULUM_CACHE_URL`, default `http://localhost:8003`) with OIDC tokens when `ENV=prod` and `DOWNSTREAM_TIMEOUT_SECONDS` (default `5.0`), assembles `TraceWaterfall` payloads, and maintains the rolling 5-trace history per session. |
 | **`escapement-gear`** | Internal (IAM-restricted) | Mechanical timing simulator. Exposes `/health` and `/internal/tick`; models cold-start (`COLD_START_DELAY_MS`, default `750`) and warm baseline (`WARM_BASELINE_DELAY_MS`, default `35`) penalties (Stage 1), detuned resonance latency (Stage 2), and hidden counterweight load attributes (Stage 4); and flushes OTel spans per request. |
-| **`pendulum-cache`** | Internal (IAM-restricted) | Persistence boundary over Redis. Stores `CachedSessionState`, staggered per-target TTL keys (Stage 3), and circuit-breaker fault flags (Stage 5). |
+| **`pendulum-cache`** | Internal (IAM-restricted) | Persistence boundary over Redis (`REDIS_URL`). Exposes `/health` (`/healthz`) and `/internal/state/{session_id}`; stores `CachedSessionState` with bounded TTL (`SESSION_TTL_SECONDS`, default `3600`), staggered per-target TTL keys (Stage 3), and circuit-breaker fault flags (Stage 5); and flushes OTel spans per request. |
 
 ---
 
@@ -106,7 +106,7 @@ Browser          switchboard-room      chime-regulator      pendulum-cache      
 ## 4. Data & State Management
 
 * **Bounded Redis Persistence (`pendulum-cache`):**
-  * Primary session document stored under `clocktower:session:{session_id}` with a bounded sliding TTL so abandoned sessions expire automatically without manual cleanup.
+  * Primary session document stored under `clocktower:session:{session_id}` via `REDIS_URL` with `SESSION_TTL_SECONDS` (default `3600s`) so abandoned sessions expire automatically without manual cleanup.
   * Stage 3 staggered pneumatic reserve keys stored under `clocktower:reserve:{session_id}:{target}` with target-specific Redis TTLs (`30s`, `20s`, `15s`) so cache expiration is driven natively by Redis key expiry.
 * **Rolling Trace Buffer (`chime-regulator`):**
   * Stores up to `TRACE_HISTORY_LIMIT` (default `5`) most recent `TraceWaterfall` objects per `session_id` (newest first) in Redis under `clocktower:traces:{session_id}` with `TRACE_TTL_SECONDS` (default `3600s`) via `REDIS_URL`, degrading gracefully if Redis is unavailable, to power `GET /api/traces/{session_id}`.
