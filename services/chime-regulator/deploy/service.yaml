@@ -36,6 +36,8 @@ spec:
               value: http
             - name: ESCAPEMENT_GEAR_URL
               value: ${ESCAPEMENT_GEAR_URL}
+            - name: PENDULUM_CACHE_URL
+              value: ${PENDULUM_CACHE_URL}
             - name: OTEL_SERVICE_NAME
               value: chime-regulator
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
