@@ -18,12 +18,14 @@ help:
 	@echo "  make switchboard      Run lint, format check, typecheck, and tests for switchboard-room"
 	@echo "  make chime-regulator  Run lint, format check, typecheck, and tests for chime-regulator (alias: chime)"
 	@echo "  make escapement-gear  Run lint, format check, typecheck, and tests for escapement-gear (alias: escapement)"
+	@echo "  make pendulum-cache   Run lint, format check, typecheck, and tests for pendulum-cache (alias: pendulum)"
 	@echo ""
 	@echo "Granular targets:"
 	@echo "  frontend-{lint,typecheck,test,build}"
 	@echo "  switchboard-{lint,format,format-check,typecheck,test}"
 	@echo "  chime-regulator-{lint,format,format-check,typecheck,test}"
 	@echo "  escapement-gear-{lint,format,format-check,typecheck,test}"
+	@echo "  pendulum-cache-{lint,format,format-check,typecheck,test}"
 
 all: frontend switchboard chime-regulator escapement-gear pendulum-cache
 check: all
