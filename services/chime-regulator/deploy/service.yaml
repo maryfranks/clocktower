@@ -32,6 +32,10 @@ spec:
           env:
             - name: ENV
               value: prod
+            - name: ESCAPEMENT_GEAR_MODE
+              value: http
+            - name: ESCAPEMENT_GEAR_URL
+              value: ${ESCAPEMENT_GEAR_URL}
             - name: OTEL_SERVICE_NAME
               value: chime-regulator
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
