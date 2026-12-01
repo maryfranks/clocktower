@@ -5,7 +5,7 @@ description = "Internal Redis session state cache for The Clock Tower"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115.0",
-    "uvicorn[standard]>=0.32.0",
+    "uvicorn>=0.32.0",
     "pydantic>=2.9.0",
     "redis>=5.2.0,<6.0.0",
     "opentelemetry-api>=1.28.0",
