@@ -44,8 +44,7 @@ def create_app(
     app.state.tracer_provider = provider
 
     @app.get("/health")
-    @app.get("/healthz")
-    async def healthz() -> dict[str, str]:
+    async def health() -> dict[str, str]:
         return {"status": "ok"}
 
     @app.post("/internal/traces/{session_id}", response_model=TracesResponse)

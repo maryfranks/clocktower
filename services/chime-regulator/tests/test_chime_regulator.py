@@ -101,15 +101,12 @@ def async_client(
     return httpx.AsyncClient(transport=transport, base_url="http://testserver")
 
 
-async def test_health_endpoints(async_client: httpx.AsyncClient) -> None:
+async def test_health_endpoint(async_client: httpx.AsyncClient) -> None:
     async with async_client as client:
         resp_health = await client.get("/health")
-        resp_healthz = await client.get("/healthz")
 
     assert resp_health.status_code == 200
     assert resp_health.json() == {"status": "ok"}
-    assert resp_healthz.status_code == 200
-    assert resp_healthz.json() == {"status": "ok"}
 
 
 async def test_legacy_orchestration_endpoints_are_removed(async_client: httpx.AsyncClient) -> None:

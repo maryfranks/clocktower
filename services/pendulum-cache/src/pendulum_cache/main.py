@@ -43,7 +43,6 @@ def create_app(
     app.state.tracer_provider = provider
 
     @app.get("/health")
-    @app.get("/healthz")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
