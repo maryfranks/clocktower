@@ -132,3 +132,49 @@ async def test_traceparent_context_propagation(
     assert f"{ctx.trace_id:032x}" == trace_id
     assert finished_spans[0].parent is not None
     assert f"{finished_spans[0].parent.span_id:016x}" == parent_span_id
+
+
+async def test_cold_start_tracks_is_warm_per_request_statelessly(
+    async_client: httpx.AsyncClient,
+) -> None:
+    async with async_client as client:
+        first_cold = await client.post(
+            "/internal/tick",
+            json={
+                "session_id": "sess-multi",
+                "stage_id": 1,
+                "action": "PROBE",
+                "target": "chime-regulator",
+                "value": 50,
+                "is_warm": False,
+            },
+        )
+        second_cold = await client.post(
+            "/internal/tick",
+            json={
+                "session_id": "sess-multi",
+                "stage_id": 1,
+                "action": "PROBE",
+                "target": "pendulum-cache",
+                "value": 50,
+                "is_warm": False,
+            },
+        )
+        reset_tick = await client.post(
+            "/internal/tick",
+            json={
+                "session_id": "sess-multi",
+                "stage_id": 1,
+                "action": "RESET",
+                "target": "chime-regulator",
+                "value": 50,
+                "is_warm": False,
+            },
+        )
+
+    assert first_cold.status_code == 200
+    assert InternalTickResponse.model_validate(first_cold.json()).cold_start is True
+    assert second_cold.status_code == 200
+    assert InternalTickResponse.model_validate(second_cold.json()).cold_start is True
+    assert reset_tick.status_code == 200
+    assert InternalTickResponse.model_validate(reset_tick.json()).cold_start is False
