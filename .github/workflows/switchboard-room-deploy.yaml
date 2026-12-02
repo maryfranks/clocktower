@@ -12,75 +12,19 @@ permissions:
   contents: read
   id-token: write
 
-env:
-  SERVICE_NAME: switchboard-room
-  GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
-  GCP_REGION: ${{ vars.GCP_REGION }}
-  AR_REPOSITORY: ${{ vars.AR_REPOSITORY }}
-  GCP_RUNTIME_SA: ${{ vars.GCP_RUNTIME_SA }}
-
 jobs:
   deploy:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v10.3.3
-        with:
-          enable-cache: true
-          working-directory: services/switchboard-room
-
-      - name: Install dependencies and verify code
-        working-directory: services/switchboard-room
-        run: |
-          uv sync --frozen
-          uv run ruff check .
-          uv run ruff format --check .
-          uv run mypy src tests
-          uv run pytest
-
-      - name: Authenticate to Google Cloud
-        id: auth
-        uses: google-github-actions/auth@v3
-        with:
-          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
-          service_account: ${{ secrets.GCP_DEPLOYER_SA }}
-
-      - name: Set up Cloud SDK
-        uses: google-github-actions/setup-gcloud@v3
-
-      - name: Configure Docker for Artifact Registry
-        run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
-
-      - name: Build and push container image
-        id: build
-        working-directory: services/switchboard-room
-        run: |
-          IMAGE_URI="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPOSITORY}/${SERVICE_NAME}:${GITHUB_SHA}"
-          docker build -f deploy/Dockerfile -t "${IMAGE_URI}" .
-          docker push "${IMAGE_URI}"
-          echo "image_uri=${IMAGE_URI}" >> "${GITHUB_OUTPUT}"
-
-      - name: Render and deploy Cloud Run service
-        working-directory: services/switchboard-room
-        env:
-          SWITCHBOARD_IMAGE: ${{ steps.build.outputs.image_uri }}
-          CHIME_REGULATOR_URL: ${{ vars.CHIME_REGULATOR_URL }}
-          ESCAPEMENT_GEAR_URL: ${{ vars.ESCAPEMENT_GEAR_URL }}
-          PENDULUM_CACHE_URL: ${{ vars.PENDULUM_CACHE_URL }}
-        run: |
-          envsubst '${GCP_REGION} ${GCP_RUNTIME_SA} ${SWITCHBOARD_IMAGE} ${CHIME_REGULATOR_URL} ${ESCAPEMENT_GEAR_URL} ${PENDULUM_CACHE_URL}' < deploy/service.yaml > /tmp/service.rendered.yaml
-          gcloud run services replace /tmp/service.rendered.yaml \
-            --project="${GCP_PROJECT_ID}" \
-            --region="${GCP_REGION}"
-
-      - name: Verify live endpoints
-        run: |
-          SERVICE_URL=$(gcloud run services describe "${SERVICE_NAME}" \
-            --project="${GCP_PROJECT_ID}" \
-            --region="${GCP_REGION}" \
-            --format="value(status.url)")
-          echo "Deployed URL: ${SERVICE_URL}"
-          curl --fail --silent --show-error "${SERVICE_URL}/health"
+    uses: ./.github/workflows/_service-deploy.yaml
+    with:
+      service_name: switchboard-room
+      image_var_name: SWITCHBOARD_IMAGE
+      runtime_sa_var_name: GCP_RUNTIME_SA
+      runtime_sa: ${{ vars.GCP_RUNTIME_SA }}
+      envsubst_vars: '${GCP_REGION} ${GCP_RUNTIME_SA} ${SWITCHBOARD_IMAGE} ${CHIME_REGULATOR_URL} ${ESCAPEMENT_GEAR_URL} ${PENDULUM_CACHE_URL}'
+      is_public: true
+      chime_regulator_url: ${{ vars.CHIME_REGULATOR_URL }}
+      escapement_gear_url: ${{ vars.ESCAPEMENT_GEAR_URL }}
+      pendulum_cache_url: ${{ vars.PENDULUM_CACHE_URL }}
+    secrets:
+      GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+      GCP_DEPLOYER_SA: ${{ secrets.GCP_DEPLOYER_SA }}

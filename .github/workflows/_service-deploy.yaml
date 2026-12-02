@@ -1,0 +1,149 @@
+name: Reusable - Service Deploy
+
+on:
+  workflow_call:
+    inputs:
+      service_name:
+        description: Backend service name and directory under services/
+        required: true
+        type: string
+      image_var_name:
+        description: Environment variable name for the container image in deploy/service.yaml
+        required: true
+        type: string
+      runtime_sa_var_name:
+        description: Environment variable name for the runtime service account in deploy/service.yaml
+        required: true
+        type: string
+      runtime_sa:
+        description: Runtime service account email for Cloud Run
+        required: true
+        type: string
+      envsubst_vars:
+        description: Space-separated list of ${VAR} placeholders to substitute in deploy/service.yaml
+        required: true
+        type: string
+      is_public:
+        description: Whether the service /health endpoint is publicly accessible (HTTP 200) vs IAM-restricted (401/403)
+        required: false
+        type: boolean
+        default: false
+      gcp_project_number:
+        description: GCP project number (required when deploy/service.yaml references Secret Manager secrets)
+        required: false
+        type: string
+        default: ""
+      chime_regulator_url:
+        description: Cloud Run URL for chime-regulator
+        required: false
+        type: string
+        default: ""
+      escapement_gear_url:
+        description: Cloud Run URL for escapement-gear
+        required: false
+        type: string
+        default: ""
+      pendulum_cache_url:
+        description: Cloud Run URL for pendulum-cache
+        required: false
+        type: string
+        default: ""
+    secrets:
+      GCP_WIF_PROVIDER:
+        required: true
+      GCP_DEPLOYER_SA:
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  SERVICE_NAME: ${{ inputs.service_name }}
+  GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+  GCP_REGION: ${{ vars.GCP_REGION }}
+  AR_REPOSITORY: ${{ vars.AR_REPOSITORY }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          enable-cache: true
+          working-directory: services/${{ inputs.service_name }}
+
+      - name: Install dependencies and verify code
+        working-directory: services/${{ inputs.service_name }}
+        run: |
+          uv sync --frozen
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run mypy src tests
+          uv run pytest
+
+      - name: Authenticate to Google Cloud
+        id: auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOYER_SA }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+
+      - name: Build and push container image
+        id: build
+        working-directory: services/${{ inputs.service_name }}
+        run: |
+          IMAGE_URI="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPOSITORY}/${SERVICE_NAME}:${GITHUB_SHA}"
+          docker build -f deploy/Dockerfile -t "${IMAGE_URI}" .
+          docker push "${IMAGE_URI}"
+          echo "image_uri=${IMAGE_URI}" >> "${GITHUB_OUTPUT}"
+
+      - name: Render and deploy Cloud Run service
+        working-directory: services/${{ inputs.service_name }}
+        env:
+          GCP_PROJECT_NUMBER: ${{ inputs.gcp_project_number }}
+          CHIME_REGULATOR_URL: ${{ inputs.chime_regulator_url }}
+          ESCAPEMENT_GEAR_URL: ${{ inputs.escapement_gear_url }}
+          PENDULUM_CACHE_URL: ${{ inputs.pendulum_cache_url }}
+          IMAGE_URI: ${{ steps.build.outputs.image_uri }}
+          RUNTIME_SA: ${{ inputs.runtime_sa }}
+          IMAGE_VAR_NAME: ${{ inputs.image_var_name }}
+          RUNTIME_SA_VAR_NAME: ${{ inputs.runtime_sa_var_name }}
+          ENVSUBST_VARS: ${{ inputs.envsubst_vars }}
+        run: |
+          export "${IMAGE_VAR_NAME}=${IMAGE_URI}"
+          export "${RUNTIME_SA_VAR_NAME}=${RUNTIME_SA}"
+          envsubst "${ENVSUBST_VARS}" < deploy/service.yaml > /tmp/service.rendered.yaml
+          gcloud run services replace /tmp/service.rendered.yaml \
+            --project="${GCP_PROJECT_ID}" \
+            --region="${GCP_REGION}"
+
+      - name: Verify deployed /health endpoint
+        env:
+          IS_PUBLIC: ${{ inputs.is_public }}
+        run: |
+          SERVICE_URL=$(gcloud run services describe "${SERVICE_NAME}" \
+            --project="${GCP_PROJECT_ID}" \
+            --region="${GCP_REGION}" \
+            --format="value(status.url)")
+          echo "Deployed URL: ${SERVICE_URL}"
+          if [ "${IS_PUBLIC}" = "true" ]; then
+            curl --fail --silent --show-error "${SERVICE_URL}/health"
+          else
+            STATUS=$(curl --silent --output /dev/null --write-out "%{http_code}" "${SERVICE_URL}/health")
+            echo "Unauthenticated /health HTTP status: ${STATUS}"
+            if [ "${STATUS}" != "401" ] && [ "${STATUS}" != "403" ]; then
+              echo "Expected 401 or 403 for unauthenticated request, got ${STATUS}"
+              exit 1
+            fi
+          fi
