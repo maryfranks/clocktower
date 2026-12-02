@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "app/web/**"
+      - ".github/workflows/frontend-PR.yaml"
 
 permissions:
   contents: read
@@ -44,6 +45,7 @@ jobs:
 
       - name: Deploy Preview to Cloudflare Workers
         id: deploy
+        if: github.event.pull_request.head.repo.full_name == github.repository
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -60,6 +62,7 @@ jobs:
           echo "deployment-alias-url=$PREVIEW_URL" >> "$GITHUB_OUTPUT"
 
       - name: Comment Preview URL on PR
+        if: github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ github.token }}
           PREVIEW_URL: ${{ steps.deploy.outputs.deployment-alias-url }}

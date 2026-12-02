@@ -6,7 +6,10 @@ on:
       - main
     paths:
       - "app/web/**"
-      - ".github/workflows/deploy-frontend.yaml"
+      - ".github/workflows/frontend-deploy.yaml"
+
+permissions:
+  contents: read
 
 jobs:
   deploy:
