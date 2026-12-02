@@ -1,8 +1,8 @@
 # pendulum-cache
 
-**Role:** Redis Session & TTL State Service (`Internal IAM-Restricted` | Local Port: `8004`)
+**Role:** Redis Session & TTL State Service (`Internal IAM-Restricted` | Local Port: `8003` | Container Port: `8080`)
 
-`pendulum-cache` isolates all Redis persistence for *The Clock Tower*. It stores bounded-TTL session progression state (`CachedSessionState`), manages staggered per-target pneumatic reserve TTL keys (`30s`, `20s`, `15s` in Stage 3), and persists safety-pawl circuit-breaker fault flags across stateless Cloud Run instances (Stage 5).
+`pendulum-cache` isolates all session state Redis persistence for *The Clock Tower*. It stores bounded-Time-To-Live (TTL) session progression state (`CachedSessionState`) under `clocktower:session:{session_id}` across stateless Cloud Run instances and flushes OpenTelemetry (OTel) spans per request.
 
 ## Endpoints
 
@@ -10,6 +10,7 @@ All request and response schemas conform strictly to [`../../openapi.yaml`](../.
 
 | Method | Path | Operation ID | Description |
 | :--- | :--- | :--- | :--- |
+| `GET` | `/health` | — | Health check returning `{"status": "ok"}`. |
 | `GET` | `/internal/state/{session_id}` | `getCachedSessionState` | Read cached session warmup, calibration, and stage completion state from Redis. |
 | `POST` | `/internal/state/{session_id}` | `setCachedSessionState` | Persist updated session state in Redis with a bounded TTL. |
 
@@ -17,9 +18,12 @@ All request and response schemas conform strictly to [`../../openapi.yaml`](../.
 
 | Variable | Required | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `REDIS_URL` | Yes | — | Redis connection URI (e.g., `redis://localhost:6379/0` or Upstash TLS URI). |
-| `PORT` | No | `8004` | HTTP port bound by Uvicorn. |
-| `OTEL_SERVICE_NAME` | No | `pendulum-cache` | Service name attached to emitted OpenTelemetry spans. |
+| `ENV` | No | `local` | Runtime environment (`local` or `prod`). |
+| `REDIS_URL` | No | `redis://localhost:6379/0` | Redis connection URI (required in `prod` via Secret Manager `upstash-redis-url`). |
+| `SESSION_TTL_SECONDS` | No | `3600` | Positive TTL in seconds for stored session state keys in Redis. |
+| `PORT` | No | `8080` | HTTP port bound by Uvicorn inside the container (`--port 8003` locally to match `switchboard-room` defaults). |
+| `OTEL_SERVICE_NAME` | No | `pendulum-cache` | Service name attached to emitted OTel spans. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | No | — | Optional OpenTelemetry Protocol (OTLP)/HTTP endpoint for span export. |
 | `HONEYCOMB_API_KEY` | No | — | Optional API key enabling direct OTLP trace export to Honeycomb (fails open when unset). |
 
 ## Local Run & Testing
@@ -27,7 +31,7 @@ All request and response schemas conform strictly to [`../../openapi.yaml`](../.
 **Start the service:**
 ```bash
 REDIS_URL="redis://localhost:6379/0" \
-uv run uvicorn pendulum_cache.main:app --port 8004 --reload
+uv run uvicorn pendulum_cache.main:app --port 8003 --reload
 ```
 
 **Run isolated unit tests (uses `fakeredis`):**
