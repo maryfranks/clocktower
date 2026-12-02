@@ -104,8 +104,23 @@ async def test_gauge_attributes_stripped_from_responses_but_preserved_on_otel_sp
         assert action_resp.status_code == 200
         action_payload = action_resp.json()
 
+        warm_resp = await client.post(
+            "/api/action",
+            json={
+                "session_id": session_id,
+                "stage_id": 1,
+                "action": "PROBE",
+                "target": "escapement-gear",
+                "value": 50,
+            },
+        )
+        assert warm_resp.status_code == 200
+
         # Verify no gauge.* keys exist anywhere in POST /api/action span attributes
         for span in action_payload["latest_trace"]["spans"]:
+            gauge_keys = [k for k in span["attributes"] if k.startswith("gauge.")]
+            assert gauge_keys == []
+        for span in warm_resp.json()["latest_trace"]["spans"]:
             gauge_keys = [k for k in span["attributes"] if k.startswith("gauge.")]
             assert gauge_keys == []
         # Player-facing attributes remain intact on escapement-gear child span
@@ -135,9 +150,15 @@ async def test_gauge_attributes_stripped_from_responses_but_preserved_on_otel_sp
 
     # Verify exported OTel span for switchboard.action preserved gauge.* attributes
     action_otel_spans = [s for s in exporter.get_finished_spans() if s.name == "switchboard.action"]
-    assert len(action_otel_spans) == 1
-    attrs = dict(action_otel_spans[0].attributes or {})
-    assert "gauge.mains_tension" in attrs
-    assert "gauge.resonance_drag" in attrs
-    assert "gauge.reserve_pressure" in attrs
-    assert "gauge.mains_tension.overload_pct" in attrs
+    assert len(action_otel_spans) == 2
+    cold_attrs = dict(action_otel_spans[0].attributes or {})
+    assert "gauge.mains_tension" in cold_attrs
+    assert "gauge.mains_tension.raw" in cold_attrs
+    assert cold_attrs["gauge.resonance_drag.spike_ms"] > 0  # type: ignore[operator]
+    assert "gauge.resonance_drag" in cold_attrs
+    assert "gauge.reserve_pressure" in cold_attrs
+    assert "gauge.mains_tension.overload_pct" in cold_attrs
+
+    warm_attrs = dict(action_otel_spans[1].attributes or {})
+    assert "gauge.mains_tension.raw" in warm_attrs
+    assert warm_attrs["gauge.resonance_drag.spike_ms"] == 0

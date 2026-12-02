@@ -18,12 +18,10 @@ class EscapementTimingEngine:
     ) -> None:
         self._cold_start_delay_ms = max(0, cold_start_delay_ms)
         self._warm_baseline_delay_ms = max(0, warm_baseline_delay_ms)
-        self._is_cold = True
 
     async def tick(self, request: InternalTickRequest) -> tuple[int, bool, SpanStatus, str]:
         """Execute a timing tick, returning (duration_ms, cold_start, status, message)."""
-        cold_start = self._is_cold
-        self._is_cold = False
+        cold_start = request.action == "PROBE" and not request.is_warm
 
         delay_ms = self._cold_start_delay_ms if cold_start else self._warm_baseline_delay_ms
         started = time.perf_counter()

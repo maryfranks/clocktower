@@ -50,25 +50,36 @@ STAGE_1_MANUAL = FieldManualContent(
 )
 
 
+def _stage1_warm_count(warm_targets: list[SubsystemTarget]) -> int:
+    """Count how many required Stage 1 targets are currently warm."""
+    return sum(1 for target in STAGE_1_TARGETS if target in warm_targets)
+
+
 def initial_gauges_for_state(cached: CachedSessionState) -> GaugeReadings:
     """Compute baseline analog gauge readings from a CachedSessionState."""
     if cached.stage_completed:
         return GaugeReadings(
-            mains_tension=65.0,
+            mains_tension=55.0,
             resonance_drag=12.0,
-            reserve_pressure=90.0,
+            reserve_pressure=85.0,
         )
-    warm_count = len(cached.warm_targets)
+    warm_count = _stage1_warm_count(cached.warm_targets)
     if warm_count == 0:
         return GaugeReadings(
             mains_tension=0.0,
             resonance_drag=0.0,
             reserve_pressure=0.0,
         )
+    if warm_count == len(STAGE_1_TARGETS):
+        return GaugeReadings(
+            mains_tension=55.0,
+            resonance_drag=15.0,
+            reserve_pressure=80.0,
+        )
     return GaugeReadings(
-        mains_tension=round(min(100.0, 25.0 + warm_count * 20.0), 1),
+        mains_tension=round(35.0 + warm_count * 10.0, 1),
         resonance_drag=18.0,
-        reserve_pressure=round(min(100.0, warm_count * 30.0), 1),
+        reserve_pressure=round(warm_count * 25.0, 1),
     )
 
 
@@ -98,47 +109,79 @@ def evaluate_stage1_action(
         status: SpanStatus = "OK"
         log_line = "RESET: All subsystems returned to dormant state."
     elif action == "PROBE":
-        if target not in warm_targets:
+        if target in STAGE_1_TARGETS and target not in warm_targets:
             warm_targets.append(target)
-        warm_count = len(warm_targets)
-        gauges = GaugeReadings(
-            mains_tension=round(min(100.0, 25.0 + warm_count * 20.0), 1),
-            resonance_drag=78.0 if tick_resp.cold_start else 18.0,
-            reserve_pressure=round(min(100.0, warm_count * 30.0), 1),
-        )
+        warm_count = _stage1_warm_count(warm_targets)
+        all_warm = warm_count == len(STAGE_1_TARGETS)
+        if tick_resp.cold_start:
+            gauges = GaugeReadings(
+                mains_tension=round(min(100.0, 65.0 + warm_count * 10.0), 1),
+                resonance_drag=82.0,
+                reserve_pressure=round(min(100.0, warm_count * 25.0), 1),
+            )
+        elif all_warm:
+            gauges = GaugeReadings(
+                mains_tension=55.0,
+                resonance_drag=15.0,
+                reserve_pressure=80.0,
+            )
+        else:
+            gauges = GaugeReadings(
+                mains_tension=round(35.0 + warm_count * 10.0, 1),
+                resonance_drag=18.0,
+                reserve_pressure=round(warm_count * 25.0, 1),
+            )
         status = tick_resp.status
         log_line = tick_resp.message
     elif action == "CALIBRATE":
         if target not in calibrated_targets:
             calibrated_targets.append(target)
         calibration_values[target] = value
-        warm_count = len(warm_targets)
-        gauges = GaugeReadings(
-            mains_tension=round(min(100.0, 20.0 + warm_count * 20.0), 1),
-            resonance_drag=22.0 if warm_count else 45.0,
-            reserve_pressure=round(min(100.0, warm_count * 30.0), 1),
-        )
+        warm_count = _stage1_warm_count(warm_targets)
+        all_warm = warm_count == len(STAGE_1_TARGETS)
+        if all_warm:
+            gauges = GaugeReadings(
+                mains_tension=55.0,
+                resonance_drag=15.0,
+                reserve_pressure=80.0,
+            )
+        elif warm_count > 0:
+            gauges = GaugeReadings(
+                mains_tension=round(30.0 + warm_count * 10.0, 1),
+                resonance_drag=22.0,
+                reserve_pressure=round(warm_count * 25.0, 1),
+            )
+        else:
+            gauges = GaugeReadings(
+                mains_tension=15.0,
+                resonance_drag=45.0,
+                reserve_pressure=0.0,
+            )
         status = tick_resp.status
         log_line = f"CALIBRATE {target}: trim set to {value}."
     else:  # ENGAGE
-        all_warm = set(STAGE_1_TARGETS).issubset(warm_targets)
-        if all_warm:
+        cold_targets = [t for t in STAGE_1_TARGETS if t not in warm_targets]
+        if not cold_targets:
             stage_completed = True
             gauges = GaugeReadings(
-                mains_tension=65.0,
+                mains_tension=55.0,
                 resonance_drag=12.0,
-                reserve_pressure=90.0,
+                reserve_pressure=85.0,
             )
             status = "OK"
             log_line = "ENGAGE: All Stage 1 subsystems warm. Tower synchronized."
         else:
+            warm_count = _stage1_warm_count(warm_targets)
             gauges = GaugeReadings(
                 mains_tension=30.0,
                 resonance_drag=85.0,
-                reserve_pressure=round(len(warm_targets) * 25.0, 1),
+                reserve_pressure=round(warm_count * 25.0, 1),
             )
             status = "ERROR"
-            log_line = "ENGAGE failed: dormant subsystems remain. Probe all targets first."
+            log_line = (
+                "ENGAGE failed: dormant subsystems remain "
+                f"({', '.join(cold_targets)}). Probe all targets first."
+            )
 
     updated_state = CachedSessionState(
         session_id=cached.session_id,
