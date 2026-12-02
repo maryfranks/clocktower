@@ -8,30 +8,32 @@ from switchboard_room.models import (
     SubsystemTarget,
 )
 
+HOW_TO_PLAY: list[str] = [
+    (
+        "Use the PREV and NEXT target selector to cycle through the active downstream "
+        "subsystems in the stage."
+    ),
+    (
+        "Press PROBE to dispatch a diagnostic ping to the selected subsystem, or adjust "
+        "the CALIBRATE trim control when stage tuning is required."
+    ),
+    (
+        "Switch the CRT mode toggle between Chamber View (operational log feed) and Trace "
+        "View (distributed span waterfall) to inspect latency, errors, and span attributes."
+    ),
+    (
+        "Once the active subsystems meet stage conditions and the analog gauges settle into "
+        "nominal bands, press ENGAGE to synchronize the tower."
+    ),
+    (
+        "Use RESET at any time to clear stage state and return the active subsystems to "
+        "initial conditions."
+    ),
+]
+
 STAGE_1_MANUAL = FieldManualContent(
     stage_title="Stage 1: Wake the Tower",
-    how_to_play=[
-        (
-            "Use the PREV and NEXT target selector to cycle through the three downstream "
-            "subsystems: chime-regulator, escapement-gear, and pendulum-cache."
-        ),
-        (
-            "Press PROBE to dispatch a diagnostic ping to the selected subsystem and wake its "
-            "dormant container."
-        ),
-        (
-            "Switch the CRT mode toggle between Chamber View (operational log feed) and Trace "
-            "View (distributed span waterfall) to inspect boot duration and span attributes."
-        ),
-        (
-            "Once all three subsystems are warm and the analog gauges settle into steady idle "
-            "bands, press ENGAGE to synchronize the tower."
-        ),
-        (
-            "Use RESET at any time to flush warm state and return all subsystems to dormant "
-            "cold-start conditions."
-        ),
-    ],
+    how_to_play=HOW_TO_PLAY,
     stage_hints=[
         (
             "Initial PROBE requests to a dormant target incur container cold-start latency "

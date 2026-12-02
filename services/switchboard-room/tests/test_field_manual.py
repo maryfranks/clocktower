@@ -15,6 +15,7 @@ from switchboard_room.field_manual import (
     CHAMBER_RESET_LOG,
     CHAMBER_SESSION_INIT_LOGS,
     CHAMBER_TRACE_INDEXER_DEGRADED_LOG,
+    HOW_TO_PLAY,
     STAGE_1_MANUAL,
     format_calibrate_log,
     format_engage_failed_log,
@@ -141,8 +142,9 @@ def _assert_stage_state_matches_openapi(state_payload: dict[str, Any]) -> None:
 
 def test_stage1_manual_fields_are_non_empty() -> None:
     assert STAGE_1_MANUAL.stage_title.strip()
-    assert len(STAGE_1_MANUAL.how_to_play) >= 3
-    assert all(step.strip() for step in STAGE_1_MANUAL.how_to_play)
+    assert STAGE_1_MANUAL.how_to_play == HOW_TO_PLAY
+    assert len(HOW_TO_PLAY) >= 3
+    assert all(step.strip() for step in HOW_TO_PLAY)
     assert len(STAGE_1_MANUAL.stage_hints) >= 2
     assert all(hint.strip() for hint in STAGE_1_MANUAL.stage_hints)
 
@@ -150,6 +152,13 @@ def test_stage1_manual_fields_are_non_empty() -> None:
     assert parallel.title.strip()
     assert parallel.summary.strip()
     assert parallel.completion_takeaway.strip()
+
+
+def test_how_to_play_is_stage_agnostic() -> None:
+    joined = " ".join(HOW_TO_PLAY).lower()
+    assert "stage 1" not in joined
+    for target in STAGE_1_TARGETS:
+        assert target not in joined
 
 
 def test_manual_and_chamber_logs_adhere_to_design_guardrails() -> None:
