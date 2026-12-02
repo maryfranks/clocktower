@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 import redis.asyncio as redis_async
 from fastapi import FastAPI, Request
 from opentelemetry import propagate
@@ -20,9 +24,13 @@ def create_app(
 ) -> FastAPI:
     """Create and configure the chime-regulator FastAPI application."""
     cfg = settings or load_settings()
+    redis_client: redis_async.Redis | None = None
     if trace_store is None:
-        redis_client: redis_async.Redis = redis_async.from_url(  # type: ignore[no-untyped-call]
-            cfg.redis_url, decode_responses=False
+        redis_client = redis_async.from_url(  # type: ignore[no-untyped-call]
+            cfg.redis_url,
+            decode_responses=False,
+            socket_connect_timeout=2.0,
+            socket_timeout=2.0,
         )
         store: TraceStore = RedisTraceStore(
             client=redis_client,
@@ -35,9 +43,18 @@ def create_app(
     provider = tracer_provider or create_tracer_provider(cfg)
     tracer = provider.get_tracer("chime-regulator")
 
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            if redis_client is not None:
+                await redis_client.aclose()
+
     app = FastAPI(
         title="The Clock Tower — chime-regulator",
         version="0.1.0",
+        lifespan=lifespan,
     )
     app.state.settings = cfg
     app.state.trace_store = store
@@ -68,7 +85,7 @@ def create_app(
                 traces = await store.get_traces(session_id)
                 return TracesResponse(session_id=session_id, traces=traces[:5])
         finally:
-            flush_tracer_provider(provider)
+            await asyncio.to_thread(flush_tracer_provider, provider)
 
     @app.get("/internal/traces/{session_id}", response_model=TracesResponse)
     async def get_traces(session_id: str, request: Request) -> TracesResponse:
@@ -82,7 +99,7 @@ def create_app(
                 traces = await store.get_traces(session_id)
                 return TracesResponse(session_id=session_id, traces=traces[:5])
         finally:
-            flush_tracer_provider(provider)
+            await asyncio.to_thread(flush_tracer_provider, provider)
 
     return app
 

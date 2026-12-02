@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import AsyncIterator, Awaitable
+from contextlib import asynccontextmanager
 from typing import Annotated
 from uuid import uuid4
 
@@ -34,7 +37,6 @@ from switchboard_room.models import (
     ActionResponse,
     CachedSessionState,
     InternalTickRequest,
-    InternalTickResponse,
     SessionRequest,
     SessionResponse,
     TracesResponse,
@@ -57,61 +59,19 @@ from switchboard_room.telemetry import (
 logger = logging.getLogger(__name__)
 
 
-async def _get_cached_state(
-    cache: PendulumCacheClient,
-    session_id: str,
-) -> CachedSessionState | None:
-    """Fetch session state from pendulum-cache, mapping HTTP errors to 502/504."""
+async def _call_upstream[T](service_name: str, coro: Awaitable[T]) -> T:
+    """Await a downstream service call, mapping httpx timeout/transport errors to 504/502."""
     try:
-        return await cache.get_state(session_id)
+        return await coro
     except httpx.TimeoutException as exc:
         raise HTTPException(
             status_code=504,
-            detail="Upstream pendulum-cache request timed out",
+            detail=f"Upstream {service_name} request timed out",
         ) from exc
     except httpx.HTTPError as exc:
         raise HTTPException(
             status_code=502,
-            detail="Upstream pendulum-cache request failed",
-        ) from exc
-
-
-async def _set_cached_state(
-    cache: PendulumCacheClient,
-    session_id: str,
-    state: CachedSessionState,
-) -> CachedSessionState:
-    """Persist session state to pendulum-cache, mapping HTTP errors to 502/504."""
-    try:
-        return await cache.set_state(session_id, state)
-    except httpx.TimeoutException as exc:
-        raise HTTPException(
-            status_code=504,
-            detail="Upstream pendulum-cache request timed out",
-        ) from exc
-    except httpx.HTTPError as exc:
-        raise HTTPException(
-            status_code=502,
-            detail="Upstream pendulum-cache request failed",
-        ) from exc
-
-
-async def _tick_escapement(
-    escapement: EscapementGearClient,
-    request: InternalTickRequest,
-) -> InternalTickResponse:
-    """Invoke escapement-gear /internal/tick, mapping HTTP errors to 502/504."""
-    try:
-        return await escapement.tick(request)
-    except httpx.TimeoutException as exc:
-        raise HTTPException(
-            status_code=504,
-            detail="Upstream escapement-gear request timed out",
-        ) from exc
-    except httpx.HTTPError as exc:
-        raise HTTPException(
-            status_code=502,
-            detail="Upstream escapement-gear request failed",
+            detail=f"Upstream {service_name} request failed",
         ) from exc
 
 
@@ -131,33 +91,48 @@ def _mark_trace_indexer_degraded(waterfall: TraceWaterfall) -> TraceWaterfall:
     return waterfall.model_copy(update={"spans": updated_spans})
 
 
-def _build_cache_client(cfg: Settings) -> PendulumCacheClient:
+def _build_cache_client(
+    cfg: Settings,
+    auth_provider: OidcAuthHeaderProvider,
+    http_client: httpx.AsyncClient | None,
+) -> PendulumCacheClient:
     if cfg.pendulum_cache_mode == "mock":
         return MockPendulumCacheClient()
     return HttpPendulumCacheClient(
         base_url=cfg.pendulum_cache_url,
-        auth_provider=OidcAuthHeaderProvider(env=cfg.env),
+        auth_provider=auth_provider,
         timeout_seconds=cfg.downstream_timeout_seconds,
+        http_client=http_client,
     )
 
 
-def _build_escapement_client(cfg: Settings) -> EscapementGearClient:
+def _build_escapement_client(
+    cfg: Settings,
+    auth_provider: OidcAuthHeaderProvider,
+    http_client: httpx.AsyncClient | None,
+) -> EscapementGearClient:
     if cfg.escapement_gear_mode == "mock":
         return MockEscapementGearClient()
     return HttpEscapementGearClient(
         base_url=cfg.escapement_gear_url,
-        auth_provider=OidcAuthHeaderProvider(env=cfg.env),
+        auth_provider=auth_provider,
         timeout_seconds=cfg.downstream_timeout_seconds,
+        http_client=http_client,
     )
 
 
-def _build_chime_client(cfg: Settings) -> ChimeRegulatorClient:
+def _build_chime_client(
+    cfg: Settings,
+    auth_provider: OidcAuthHeaderProvider,
+    http_client: httpx.AsyncClient | None,
+) -> ChimeRegulatorClient:
     if cfg.chime_regulator_mode == "mock":
         return MockChimeRegulatorClient()
     return HttpChimeRegulatorClient(
         base_url=cfg.chime_regulator_url,
-        auth_provider=OidcAuthHeaderProvider(env=cfg.env),
+        auth_provider=auth_provider,
         timeout_seconds=cfg.downstream_timeout_seconds,
+        http_client=http_client,
     )
 
 
@@ -167,18 +142,41 @@ def create_app(
     escapement_client: EscapementGearClient | None = None,
     chime_client: ChimeRegulatorClient | None = None,
     tracer_provider: TracerProvider | None = None,
+    http_client: httpx.AsyncClient | None = None,
 ) -> FastAPI:
     """Create and configure the switchboard-room FastAPI application."""
     cfg = settings or load_settings()
-    cache = cache_client or _build_cache_client(cfg)
-    escapement = escapement_client or _build_escapement_client(cfg)
-    chime = chime_client or _build_chime_client(cfg)
+    needs_http_client = http_client is None and (
+        (cache_client is None and cfg.pendulum_cache_mode != "mock")
+        or (escapement_client is None and cfg.escapement_gear_mode != "mock")
+        or (chime_client is None and cfg.chime_regulator_mode != "mock")
+    )
+    owned_http_client = (
+        httpx.AsyncClient(timeout=cfg.downstream_timeout_seconds) if needs_http_client else None
+    )
+    shared_http_client = http_client or owned_http_client
+    auth_provider = OidcAuthHeaderProvider(env=cfg.env)
+
+    cache = cache_client or _build_cache_client(cfg, auth_provider, shared_http_client)
+    escapement = escapement_client or _build_escapement_client(
+        cfg, auth_provider, shared_http_client
+    )
+    chime = chime_client or _build_chime_client(cfg, auth_provider, shared_http_client)
     provider = tracer_provider or create_tracer_provider(cfg)
     tracer = provider.get_tracer("switchboard-room")
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            if owned_http_client is not None:
+                await owned_http_client.aclose()
 
     app = FastAPI(
         title="The Clock Tower — switchboard-room",
         version="0.1.0",
+        lifespan=lifespan,
     )
     app.state.settings = cfg
     app.state.cache_client = cache
@@ -198,7 +196,7 @@ def create_app(
         try:
             with tracer.start_as_current_span("switchboard.session") as otel_span:
                 existing = (
-                    await _get_cached_state(cache, req.session_id)
+                    await _call_upstream("pendulum-cache", cache.get_state(req.session_id))
                     if req.session_id is not None
                     else None
                 )
@@ -212,7 +210,7 @@ def create_app(
                         calibration_values={},
                         stage_completed=False,
                     )
-                    await _set_cached_state(cache, session_id, cached)
+                    await _call_upstream("pendulum-cache", cache.set_state(session_id, cached))
                     logs = list(CHAMBER_SESSION_INIT_LOGS)
                 else:
                     cached = existing
@@ -236,7 +234,9 @@ def create_app(
                             calibration_values={},
                             stage_completed=False,
                         )
-                        await _set_cached_state(cache, cached.session_id, cached)
+                        await _call_upstream(
+                            "pendulum-cache", cache.set_state(cached.session_id, cached)
+                        )
                         logs = [format_stage_advanced_log(cached.stage_id)]
 
                 gauges = initial_gauges_for_state(cached)
@@ -269,7 +269,7 @@ def create_app(
                     recent_traces=stripped_traces,
                 )
         finally:
-            flush_tracer_provider(provider)
+            await asyncio.to_thread(flush_tracer_provider, provider)
 
     @app.post("/api/action", response_model=ActionResponse)
     async def execute_action(body: ActionRequest) -> ActionResponse:
@@ -281,7 +281,7 @@ def create_app(
                 otel_span.set_attribute("action.target", body.target)
                 otel_span.set_attribute("action.value", body.value)
 
-                cached = await _get_cached_state(cache, body.session_id)
+                cached = await _call_upstream("pendulum-cache", cache.get_state(body.session_id))
                 if cached is None:
                     raise HTTPException(
                         status_code=404,
@@ -289,15 +289,17 @@ def create_app(
                     )
 
                 is_warm = body.target in cached.warm_targets
-                tick_resp = await _tick_escapement(
-                    escapement,
-                    InternalTickRequest(
-                        session_id=body.session_id,
-                        stage_id=body.stage_id,
-                        action=body.action,
-                        target=body.target,
-                        value=body.value,
-                        is_warm=is_warm,
+                tick_resp = await _call_upstream(
+                    "escapement-gear",
+                    escapement.tick(
+                        InternalTickRequest(
+                            session_id=body.session_id,
+                            stage_id=body.stage_id,
+                            action=body.action,
+                            target=body.target,
+                            value=body.value,
+                            is_warm=is_warm,
+                        )
                     ),
                 )
 
@@ -308,7 +310,9 @@ def create_app(
                     value=body.value,
                     tick_resp=tick_resp,
                 )
-                await _set_cached_state(cache, body.session_id, updated_cached)
+                await _call_upstream(
+                    "pendulum-cache", cache.set_state(body.session_id, updated_cached)
+                )
 
                 span_ctx = otel_span.get_span_context()
                 trace_id = f"{span_ctx.trace_id:032x}" if span_ctx.trace_id != 0 else uuid4().hex
@@ -349,7 +353,7 @@ def create_app(
                     latest_trace=stripped_trace,
                 )
         finally:
-            flush_tracer_provider(provider)
+            await asyncio.to_thread(flush_tracer_provider, provider)
 
     @app.get("/api/traces/{session_id}", response_model=TracesResponse)
     async def get_traces(session_id: str) -> TracesResponse:
@@ -368,7 +372,7 @@ def create_app(
                     return TracesResponse(session_id=session_id, traces=[])
 
                 if not resp.traces:
-                    cached = await _get_cached_state(cache, session_id)
+                    cached = await _call_upstream("pendulum-cache", cache.get_state(session_id))
                     if cached is None:
                         raise HTTPException(
                             status_code=404,
@@ -378,7 +382,7 @@ def create_app(
                 stripped_traces = [strip_gauge_attributes(trace) for trace in resp.traces[:5]]
                 return TracesResponse(session_id=resp.session_id, traces=stripped_traces)
         finally:
-            flush_tracer_provider(provider)
+            await asyncio.to_thread(flush_tracer_provider, provider)
 
     return app
 

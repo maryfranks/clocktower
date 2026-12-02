@@ -1,5 +1,4 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { QueryClient } from "@tanstack/react-query";
 import { createRouter, rootRouteId } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vitest";
 
@@ -10,7 +9,7 @@ import { mockCreateSession } from "@/api/mockStage1";
 
 describe("App routing and workspace integration", () => {
   it("matches a page for / instead of falling back to not found", () => {
-    const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
+    const router = createRouter({ routeTree });
 
     const matches = router.matchRoutes("/");
 
@@ -152,6 +151,7 @@ describe("App routing and workspace integration", () => {
       ).toBeInTheDocument();
       expect(screen.getAllByText("WARM")).toHaveLength(1);
       expect(screen.getAllByText("COLD")).toHaveLength(3);
+      expect(tracesSpy).not.toHaveBeenCalled();
     } finally {
       createSpy.mockRestore();
       actionSpy.mockRestore();

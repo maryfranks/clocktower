@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import httpx
 import pytest
 from opentelemetry.sdk.trace import TracerProvider
@@ -488,3 +490,114 @@ async def test_session_request_rejects_invalid_advance_stage_types(
         resp = await client.post("/api/session", json=invalid_body)
 
     assert resp.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("exc_factory", "expected_status"),
+    [
+        (lambda: httpx.ReadTimeout("timed out"), 504),
+        (lambda: httpx.ConnectError("connection refused"), 502),
+    ],
+)
+async def test_pendulum_cache_errors_map_to_502_and_504(
+    exc_factory: Callable[[], Exception],
+    expected_status: int,
+) -> None:
+    class FailingCacheClient:
+        async def get_state(self, session_id: str) -> CachedSessionState | None:
+            raise exc_factory()
+
+        async def set_state(self, session_id: str, state: CachedSessionState) -> CachedSessionState:
+            raise exc_factory()
+
+    app = create_app(
+        settings=Settings(
+            env="local",
+            chime_regulator_mode="mock",
+            escapement_gear_mode="mock",
+            pendulum_cache_mode="mock",
+        ),
+        cache_client=FailingCacheClient(),
+    )
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        resp = await client.post("/api/session", json={"session_id": "sess-err"})
+
+    assert resp.status_code == expected_status
+    assert "pendulum-cache" in resp.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("exc_factory", "expected_status"),
+    [
+        (lambda: httpx.ReadTimeout("timed out"), 504),
+        (lambda: httpx.ConnectError("connection refused"), 502),
+    ],
+)
+async def test_escapement_gear_errors_map_to_502_and_504(
+    exc_factory: Callable[[], Exception],
+    expected_status: int,
+) -> None:
+    class FailingEscapementClient:
+        async def tick(self, request: object) -> object:
+            raise exc_factory()
+
+    cache = MockPendulumCacheClient()
+    await cache.set_state(
+        "sess-esc",
+        CachedSessionState(
+            session_id="sess-esc",
+            stage_id=1,
+            warm_targets=[],
+            calibrated_targets=[],
+            calibration_values={},
+            stage_completed=False,
+        ),
+    )
+
+    app = create_app(
+        settings=Settings(
+            env="local",
+            chime_regulator_mode="mock",
+            escapement_gear_mode="mock",
+            pendulum_cache_mode="mock",
+        ),
+        cache_client=cache,
+        escapement_client=FailingEscapementClient(),  # type: ignore[arg-type]
+    )
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        resp = await client.post(
+            "/api/action",
+            json={
+                "session_id": "sess-esc",
+                "stage_id": 1,
+                "action": "PROBE",
+                "target": "chime-regulator",
+                "value": 50,
+            },
+        )
+
+    assert resp.status_code == expected_status
+    assert "escapement-gear" in resp.json()["detail"]
+
+
+async def test_lifespan_shares_and_closes_http_client() -> None:
+    app = create_app(
+        settings=Settings(
+            env="local",
+            chime_regulator_mode="http",
+            escapement_gear_mode="http",
+            pendulum_cache_mode="http",
+        )
+    )
+    shared = app.state.cache_client._http_client
+    assert shared is not None
+    assert app.state.escapement_client._http_client is shared
+    assert app.state.chime_client._http_client is shared
+    assert shared.is_closed is False
+
+    async with app.router.lifespan_context(app):
+        assert shared.is_closed is False
+
+    assert shared.is_closed is True

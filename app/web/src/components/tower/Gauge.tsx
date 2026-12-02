@@ -9,6 +9,13 @@ function useSpring(target: number, wobble = 0) {
   const st = useRef({ x: target, v: 0, target });
   st.current.target = target;
   useEffect(() => {
+    const s = st.current;
+    if (wobble === 0 && Math.abs(s.target - s.x) < 0.05 && Math.abs(s.v) < 0.05) {
+      s.x = s.target;
+      s.v = 0;
+      setPos(s.x);
+      return;
+    }
     let raf = 0,
       last = performance.now();
     const k = 90,
@@ -16,17 +23,24 @@ function useSpring(target: number, wobble = 0) {
     const step = (now: number) => {
       const dt = Math.min(0.033, (now - last) / 1000);
       last = now;
-      const s = st.current;
+      const cur = st.current;
       const goal =
-        s.target + (wobble ? Math.sin(now / 140) * wobble + Math.sin(now / 53) * wobble * 0.4 : 0);
-      s.v += (k * (goal - s.x) - c * s.v) * dt;
-      s.x += s.v * dt;
-      setPos(s.x);
+        cur.target +
+        (wobble ? Math.sin(now / 140) * wobble + Math.sin(now / 53) * wobble * 0.4 : 0);
+      cur.v += (k * (goal - cur.x) - c * cur.v) * dt;
+      cur.x += cur.v * dt;
+      if (wobble === 0 && Math.abs(cur.target - cur.x) < 0.05 && Math.abs(cur.v) < 0.05) {
+        cur.x = cur.target;
+        cur.v = 0;
+        setPos(cur.x);
+        return;
+      }
+      setPos(cur.x);
       raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [wobble]);
+  }, [target, wobble]);
   return pos;
 }
 

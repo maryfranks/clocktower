@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 import redis.asyncio as redis_async
 from fastapi import FastAPI, HTTPException, Request
 from opentelemetry import propagate
@@ -20,9 +24,13 @@ def create_app(
 ) -> FastAPI:
     """Create and configure the pendulum-cache FastAPI application."""
     cfg = settings or load_settings()
+    redis_client: redis_async.Redis | None = None
     if state_store is None:
-        redis_client: redis_async.Redis = redis_async.from_url(  # type: ignore[no-untyped-call]
-            cfg.redis_url, decode_responses=False
+        redis_client = redis_async.from_url(  # type: ignore[no-untyped-call]
+            cfg.redis_url,
+            decode_responses=False,
+            socket_connect_timeout=2.0,
+            socket_timeout=2.0,
         )
         store: SessionStateStore = RedisSessionStateStore(
             client=redis_client,
@@ -34,9 +42,18 @@ def create_app(
     provider = tracer_provider or create_tracer_provider(cfg)
     tracer = provider.get_tracer("pendulum-cache")
 
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            if redis_client is not None:
+                await redis_client.aclose()
+
     app = FastAPI(
         title="The Clock Tower — pendulum-cache",
         version="0.1.0",
+        lifespan=lifespan,
     )
     app.state.settings = cfg
     app.state.state_store = store
@@ -64,7 +81,7 @@ def create_app(
                     )
                 return state
         finally:
-            flush_tracer_provider(provider)
+            await asyncio.to_thread(flush_tracer_provider, provider)
 
     @app.post("/internal/state/{session_id}", response_model=CachedSessionState)
     async def set_state(
@@ -88,7 +105,7 @@ def create_app(
                     )
                 return await store.set_state(session_id, body)
         finally:
-            flush_tracer_provider(provider)
+            await asyncio.to_thread(flush_tracer_provider, provider)
 
     return app
 
