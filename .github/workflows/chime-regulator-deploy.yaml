@@ -19,7 +19,6 @@ env:
   GCP_REGION: ${{ vars.GCP_REGION }}
   AR_REPOSITORY: ${{ vars.AR_REPOSITORY }}
   CHIME_REGULATOR_RUNTIME_SA: ${{ vars.CHIME_REGULATOR_RUNTIME_SA }}
-  GCP_RUNTIME_SA: ${{ vars.GCP_RUNTIME_SA }}
 
 jobs:
   deploy:
@@ -74,14 +73,6 @@ jobs:
           gcloud run services replace /tmp/service.rendered.yaml \
             --project="${GCP_PROJECT_ID}" \
             --region="${GCP_REGION}"
-
-      - name: Grant invoker access exclusively to switchboard-room
-        run: |
-          gcloud run services add-iam-policy-binding "${SERVICE_NAME}" \
-            --project="${GCP_PROJECT_ID}" \
-            --region="${GCP_REGION}" \
-            --member="serviceAccount:${GCP_RUNTIME_SA}" \
-            --role="roles/run.invoker"
 
       - name: Verify private service URL and unauthenticated rejection
         run: |
