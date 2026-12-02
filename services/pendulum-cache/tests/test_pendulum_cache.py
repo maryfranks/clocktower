@@ -149,3 +149,85 @@ async def test_traceparent_context_propagation(
     assert f"{ctx.trace_id:032x}" == trace_id
     assert spans[0].parent is not None
     assert f"{spans[0].parent.span_id:016x}" == parent_span_id
+
+
+async def test_stage_advancement_overwrite_clears_stage_scoped_fields(
+    async_client: httpx.AsyncClient,
+    fake_redis: fakeredis.aioredis.FakeRedis,
+) -> None:
+    completed_stage_payload = {
+        "session_id": "sess-advance",
+        "stage_id": 1,
+        "warm_targets": ["chime-regulator", "escapement-gear", "pendulum-cache"],
+        "calibrated_targets": ["escapement-gear"],
+        "calibration_values": {"escapement-gear": 75},
+        "stage_completed": True,
+    }
+    advanced_stage_payload = {
+        "session_id": "sess-advance",
+        "stage_id": 2,
+        "warm_targets": [],
+        "calibrated_targets": [],
+        "calibration_values": {},
+        "stage_completed": False,
+    }
+
+    async with async_client as client:
+        first_resp = await client.post("/internal/state/sess-advance", json=completed_stage_payload)
+        assert first_resp.status_code == 200
+        assert CachedSessionState.model_validate(first_resp.json()).stage_completed is True
+
+        second_resp = await client.post("/internal/state/sess-advance", json=advanced_stage_payload)
+        assert second_resp.status_code == 200
+        get_resp = await client.get("/internal/state/sess-advance")
+
+    assert get_resp.status_code == 200
+    body = get_resp.json()
+    assert set(body.keys()) == {
+        "session_id",
+        "stage_id",
+        "warm_targets",
+        "calibrated_targets",
+        "calibration_values",
+        "stage_completed",
+    }
+    parsed = CachedSessionState.model_validate(body)
+    assert parsed.stage_id == 2
+    assert parsed.stage_completed is False
+    assert parsed.warm_targets == []
+    assert parsed.calibrated_targets == []
+    assert parsed.calibration_values == {}
+
+    ttl = await fake_redis.ttl("clocktower:session:sess-advance")
+    assert 0 < ttl <= 600
+
+
+@pytest.mark.parametrize(
+    "invalid_payload",
+    [
+        {
+            "session_id": "sess-bad",
+            "stage_id": 6,
+            "warm_targets": [],
+            "calibrated_targets": [],
+            "calibration_values": {},
+            "stage_completed": False,
+        },
+        {
+            "session_id": "sess-bad",
+            "stage_id": 1,
+            "warm_targets": ["unknown-target"],
+            "calibrated_targets": [],
+            "calibration_values": {},
+            "stage_completed": False,
+        },
+    ],
+)
+async def test_cached_session_state_rejects_invalid_openapi_fields(
+    async_client: httpx.AsyncClient,
+    invalid_payload: dict[str, object],
+) -> None:
+    async with async_client as client:
+        resp = await client.post("/internal/state/sess-bad", json=invalid_payload)
+
+    assert resp.status_code == 422
