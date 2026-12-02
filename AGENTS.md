@@ -5,7 +5,7 @@ The Clock Tower is a multi-service observability puzzle game built with four dec
 Read ~/.agents/AGENTS.md as your global baseline configuration; repository-level rules in this file and .agents/rules/ take precedence wherever they conflict.
 
 ## Verification & Testing
-- Run `uv run pytest` inside the modified `services/<name>/` directory before finishing any task.
+- Run the root `Makefile` target for any modified component before finishing any task instead of invoking `uv run` or `bun run` directly.
 - Validate all request/response payloads against `openapi.yaml`.
 - Bug fixes must include a regression test reproducing the issue before the fix.
 - Update `docs/architecture.md` or service docs in the same PR if endpoints, env vars, or state schemas change.
