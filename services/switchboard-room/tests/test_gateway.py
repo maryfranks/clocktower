@@ -8,10 +8,13 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
+from switchboard_room.client import MockPendulumCacheClient
 from switchboard_room.config import Settings
 from switchboard_room.main import create_app
 from switchboard_room.models import (
     ActionResponse,
+    CachedSessionState,
+    SessionRequest,
     SessionResponse,
     TracesResponse,
 )
@@ -215,5 +218,273 @@ async def test_action_request_rejects_invalid_slider_step(
                 "value": 42,
             },
         )
+
+    assert resp.status_code == 422
+
+
+async def test_advance_stage_on_completed_stage_increments_and_resets_cache() -> None:
+    cache = MockPendulumCacheClient()
+    app = create_app(
+        settings=Settings(
+            env="local",
+            chime_regulator_mode="mock",
+            escapement_gear_mode="mock",
+            pendulum_cache_mode="mock",
+        ),
+        cache_client=cache,
+    )
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        session_resp = await client.post("/api/session", json={"session_id": None})
+        session_id = session_resp.json()["session_id"]
+
+        for target in ("chime-regulator", "escapement-gear", "pendulum-cache"):
+            probe_resp = await client.post(
+                "/api/action",
+                json={
+                    "session_id": session_id,
+                    "stage_id": 1,
+                    "action": "PROBE",
+                    "target": target,
+                    "value": 50,
+                },
+            )
+            assert probe_resp.status_code == 200
+
+        cal_resp = await client.post(
+            "/api/action",
+            json={
+                "session_id": session_id,
+                "stage_id": 1,
+                "action": "CALIBRATE",
+                "target": "escapement-gear",
+                "value": 75,
+            },
+        )
+        assert cal_resp.status_code == 200
+
+        engage_resp = await client.post(
+            "/api/action",
+            json={
+                "session_id": session_id,
+                "stage_id": 1,
+                "action": "ENGAGE",
+                "target": "chime-regulator",
+                "value": 75,
+            },
+        )
+        assert engage_resp.status_code == 200
+        assert engage_resp.json()["state"]["stage_completed"] is True
+
+        advance_resp = await client.post(
+            "/api/session",
+            json={"session_id": session_id, "advance_stage": True},
+        )
+
+    assert advance_resp.status_code == 200
+    parsed = SessionResponse.model_validate(advance_resp.json())
+    assert parsed.session_id == session_id
+    assert parsed.state.stage_id == 2
+    assert parsed.state.stage_completed is False
+    assert parsed.state.chamber_logs == ["STAGE ADVANCE: Stage 2 initialized."]
+    assert parsed.gauges.mains_tension == 0.0
+    assert parsed.gauges.resonance_drag == 0.0
+    assert parsed.gauges.reserve_pressure == 0.0
+
+    cached = await cache.get_state(session_id)
+    assert cached is not None
+    assert cached.stage_id == 2
+    assert cached.stage_completed is False
+    assert cached.warm_targets == []
+    assert cached.calibrated_targets == []
+    assert cached.calibration_values == {}
+
+
+@pytest.mark.parametrize("stage_id", [1, 2, 3, 4])
+async def test_advance_stage_from_incomplete_stage_does_not_mutate_state(stage_id: int) -> None:
+    cache = MockPendulumCacheClient()
+    initial = CachedSessionState(
+        session_id="sess-incomplete",
+        stage_id=stage_id,
+        warm_targets=["chime-regulator"],
+        calibrated_targets=["chime-regulator"],
+        calibration_values={"chime-regulator": 65},
+        stage_completed=False,
+    )
+    await cache.set_state(initial.session_id, initial)
+
+    app = create_app(
+        settings=Settings(
+            env="local",
+            chime_regulator_mode="mock",
+            escapement_gear_mode="mock",
+            pendulum_cache_mode="mock",
+        ),
+        cache_client=cache,
+    )
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        resp = await client.post(
+            "/api/session",
+            json={"session_id": initial.session_id, "advance_stage": True},
+        )
+
+    assert resp.status_code == 200
+    parsed = SessionResponse.model_validate(resp.json())
+    assert parsed.state.stage_id == stage_id
+    assert parsed.state.stage_completed is False
+
+    cached = await cache.get_state(initial.session_id)
+    assert cached == initial
+
+
+async def test_advance_stage_at_stage_5_does_not_advance_beyond_5() -> None:
+    cache = MockPendulumCacheClient()
+    initial = CachedSessionState(
+        session_id="sess-stage5",
+        stage_id=5,
+        warm_targets=["chime-regulator", "escapement-gear", "pendulum-cache"],
+        calibrated_targets=["pendulum-cache"],
+        calibration_values={"pendulum-cache": 80},
+        stage_completed=True,
+    )
+    await cache.set_state(initial.session_id, initial)
+
+    app = create_app(
+        settings=Settings(
+            env="local",
+            chime_regulator_mode="mock",
+            escapement_gear_mode="mock",
+            pendulum_cache_mode="mock",
+        ),
+        cache_client=cache,
+    )
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        resp = await client.post(
+            "/api/session",
+            json={"session_id": initial.session_id, "advance_stage": True},
+        )
+
+    assert resp.status_code == 200
+    parsed = SessionResponse.model_validate(resp.json())
+    assert parsed.state.stage_id == 5
+    assert parsed.state.stage_completed is True
+
+    cached = await cache.get_state(initial.session_id)
+    assert cached == initial
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"session_id": "sess-no-advance"},
+        {"session_id": "sess-no-advance", "advance_stage": False},
+    ],
+)
+async def test_session_with_advance_stage_false_or_omitted_does_not_mutate(
+    payload: dict[str, object],
+) -> None:
+    cache = MockPendulumCacheClient()
+    initial = CachedSessionState(
+        session_id="sess-no-advance",
+        stage_id=2,
+        warm_targets=["chime-regulator", "escapement-gear"],
+        calibrated_targets=["escapement-gear"],
+        calibration_values={"escapement-gear": 45},
+        stage_completed=True,
+    )
+    await cache.set_state(initial.session_id, initial)
+
+    app = create_app(
+        settings=Settings(
+            env="local",
+            chime_regulator_mode="mock",
+            escapement_gear_mode="mock",
+            pendulum_cache_mode="mock",
+        ),
+        cache_client=cache,
+    )
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        resp = await client.post("/api/session", json=payload)
+
+    assert resp.status_code == 200
+    parsed = SessionResponse.model_validate(resp.json())
+    assert parsed.state.stage_id == 2
+    assert parsed.state.stage_completed is True
+
+    cached = await cache.get_state(initial.session_id)
+    assert cached == initial
+
+
+@pytest.mark.parametrize(
+    "request_body",
+    [
+        None,
+        {},
+        {"session_id": None},
+        {"session_id": "sess-schema-1"},
+        {"session_id": "sess-schema-2", "advance_stage": False},
+        {"session_id": "sess-schema-3", "advance_stage": True},
+    ],
+)
+async def test_session_request_and_response_conform_strictly_to_openapi_schema(
+    async_client: httpx.AsyncClient,
+    request_body: dict[str, object] | None,
+) -> None:
+    if request_body is not None:
+        SessionRequest.model_validate(request_body)
+
+    async with async_client as client:
+        resp = await client.post("/api/session", json=request_body)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert set(body.keys()) == {"session_id", "state", "gauges", "recent_traces"}
+    assert set(body["state"].keys()) == {
+        "stage_id",
+        "stage_completed",
+        "targets",
+        "selected_target",
+        "slider_value",
+        "chamber_logs",
+        "manual",
+    }
+    assert set(body["gauges"].keys()) == {
+        "mains_tension",
+        "resonance_drag",
+        "reserve_pressure",
+    }
+    assert set(body["state"]["manual"].keys()) == {
+        "stage_title",
+        "how_to_play",
+        "stage_hints",
+        "real_world_parallel",
+    }
+    assert set(body["state"]["manual"]["real_world_parallel"].keys()) == {
+        "title",
+        "summary",
+        "completion_takeaway",
+    }
+    parsed = SessionResponse.model_validate(body)
+    assert 1 <= parsed.state.stage_id <= 5
+    assert 0 <= parsed.state.slider_value <= 100
+    assert parsed.state.slider_value % 5 == 0
+
+
+@pytest.mark.parametrize(
+    "invalid_body",
+    [
+        {"session_id": "sess-invalid", "advance_stage": None},
+        {"session_id": "sess-invalid", "advance_stage": "not-a-bool"},
+    ],
+)
+async def test_session_request_rejects_invalid_advance_stage_types(
+    async_client: httpx.AsyncClient,
+    invalid_body: dict[str, object],
+) -> None:
+    async with async_client as client:
+        resp = await client.post("/api/session", json=invalid_body)
 
     assert resp.status_code == 422
