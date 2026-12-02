@@ -184,3 +184,74 @@ async def test_http_chime_client_raises_on_upstream_5xx(status_code: int) -> Non
         )
         with pytest.raises(httpx.HTTPStatusError):
             await client.get_traces("sess-1")
+
+
+async def test_oidc_auth_caches_per_audience_respects_exp_and_runs_off_loop() -> None:
+    import base64
+    import threading
+
+    now = 1_700_000_000.0
+    calls: list[tuple[str, int]] = []
+    loop_thread = threading.get_ident()
+
+    def make_jwt(exp: int, aud: str) -> str:
+        header = base64.urlsafe_b64encode(b'{"alg":"RS256"}').rstrip(b"=").decode()
+        payload = (
+            base64.urlsafe_b64encode(json.dumps({"exp": exp, "aud": aud}).encode())
+            .rstrip(b"=")
+            .decode()
+        )
+        return f"{header}.{payload}.sig"
+
+    def fake_fetcher(audience: str) -> str:
+        calls.append((audience, threading.get_ident()))
+        return make_jwt(int(now) + 3600, audience)
+
+    provider = OidcAuthHeaderProvider(
+        env="prod",
+        token_fetcher=fake_fetcher,
+        clock=lambda: now,
+    )
+
+    h1 = await provider.aget_headers("https://pendulum.run.app")
+    h2 = await provider.aget_headers("https://pendulum.run.app")
+    h3 = await provider.aget_headers("https://escapement.run.app")
+
+    assert h1 == h2
+    assert h1 != h3
+    assert len(calls) == 2
+    assert all(tid != loop_thread for _, tid in calls)
+
+    # Advance past expiry buffer (3600 - 60 = 3540s) -> should refresh
+    now += 3550.0
+    await provider.aget_headers("https://pendulum.run.app")
+    assert len(calls) == 3
+
+
+async def test_http_clients_url_encode_session_id() -> None:
+    seen_paths: list[str] = []
+    wf = _sample_waterfall()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_paths.append(request.url.raw_path.decode())
+        if request.url.raw_path.startswith(b"/internal/state/"):
+            return httpx.Response(404)
+        return httpx.Response(
+            200,
+            json={"session_id": "sess/1?a=1#b", "traces": [wf.model_dump(mode="json")]},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as async_http:
+        auth = OidcAuthHeaderProvider(env="local")
+        cache = HttpPendulumCacheClient("http://pendulum", auth, http_client=async_http)
+        chime = HttpChimeRegulatorClient("http://chime", auth, http_client=async_http)
+
+        await cache.get_state("sess/1?a=1#b")
+        await chime.get_traces("sess/1?a=1#b")
+        await chime.record_trace("sess/1?a=1#b", wf)
+
+    assert seen_paths == [
+        "/internal/state/sess%2F1%3Fa%3D1%23b",
+        "/internal/traces/sess%2F1%3Fa%3D1%23b",
+        "/internal/traces/sess%2F1%3Fa%3D1%23b",
+    ]

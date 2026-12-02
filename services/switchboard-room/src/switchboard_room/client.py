@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import Any, Protocol
+from urllib.parse import quote
 from uuid import uuid4
 
 import httpx
@@ -71,8 +72,8 @@ class _AsyncClientContext:
             await self._owned.aclose()
 
 
-class HttpPendulumCacheClient:
-    """HTTP downstream client for pendulum-cache with OIDC and W3C traceparent."""
+class _BaseHttpClient:
+    """Shared base for downstream HTTP clients with OIDC auth and W3C traceparent."""
 
     def __init__(
         self,
@@ -86,34 +87,47 @@ class HttpPendulumCacheClient:
         self._timeout = timeout_seconds
         self._http_client = http_client
 
-    async def get_state(self, session_id: str) -> CachedSessionState | None:
-        """Invoke GET /internal/state/{session_id} on pendulum-cache."""
-        headers = self._auth_provider.get_headers(self._base_url)
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        json: dict[str, Any] | None = None,
+    ) -> httpx.Response:
+        headers = await self._auth_provider.aget_headers(self._base_url)
         propagate.inject(headers)
         async with _AsyncClientContext(self._http_client, self._timeout) as client:
-            response = await client.get(
-                f"{self._base_url}/internal/state/{session_id}",
+            return await client.request(
+                method,
+                f"{self._base_url}{path}",
+                json=json,
                 headers=headers,
                 timeout=self._timeout,
             )
-            if response.status_code == 404:
-                return None
-            response.raise_for_status()
-            return CachedSessionState.model_validate(response.json())
+
+
+class HttpPendulumCacheClient(_BaseHttpClient):
+    """HTTP downstream client for pendulum-cache with OIDC and W3C traceparent."""
+
+    async def get_state(self, session_id: str) -> CachedSessionState | None:
+        """Invoke GET /internal/state/{session_id} on pendulum-cache."""
+        encoded_id = quote(session_id, safe="")
+        response = await self._request("GET", f"/internal/state/{encoded_id}")
+        if response.status_code == 404:
+            return None
+        response.raise_for_status()
+        return CachedSessionState.model_validate(response.json())
 
     async def set_state(self, session_id: str, state: CachedSessionState) -> CachedSessionState:
         """Invoke POST /internal/state/{session_id} on pendulum-cache."""
-        headers = self._auth_provider.get_headers(self._base_url)
-        propagate.inject(headers)
-        async with _AsyncClientContext(self._http_client, self._timeout) as client:
-            response = await client.post(
-                f"{self._base_url}/internal/state/{session_id}",
-                json=state.model_dump(mode="json"),
-                headers=headers,
-                timeout=self._timeout,
-            )
-            response.raise_for_status()
-            return CachedSessionState.model_validate(response.json())
+        encoded_id = quote(session_id, safe="")
+        response = await self._request(
+            "POST",
+            f"/internal/state/{encoded_id}",
+            json=state.model_dump(mode="json"),
+        )
+        response.raise_for_status()
+        return CachedSessionState.model_validate(response.json())
 
 
 class MockPendulumCacheClient:
@@ -132,34 +146,18 @@ class MockPendulumCacheClient:
         return stored.model_copy(deep=True)
 
 
-class HttpEscapementGearClient:
+class HttpEscapementGearClient(_BaseHttpClient):
     """HTTP downstream client for escapement-gear with OIDC and W3C traceparent."""
-
-    def __init__(
-        self,
-        base_url: str,
-        auth_provider: AuthHeaderProvider,
-        timeout_seconds: float = 5.0,
-        http_client: httpx.AsyncClient | None = None,
-    ) -> None:
-        self._base_url = base_url.rstrip("/")
-        self._auth_provider = auth_provider
-        self._timeout = timeout_seconds
-        self._http_client = http_client
 
     async def tick(self, request: InternalTickRequest) -> InternalTickResponse:
         """Invoke POST /internal/tick on escapement-gear with OIDC auth and timeout."""
-        headers = self._auth_provider.get_headers(self._base_url)
-        propagate.inject(headers)
-        async with _AsyncClientContext(self._http_client, self._timeout) as client:
-            response = await client.post(
-                f"{self._base_url}/internal/tick",
-                json=request.model_dump(mode="json"),
-                headers=headers,
-                timeout=self._timeout,
-            )
-            response.raise_for_status()
-            return InternalTickResponse.model_validate(response.json())
+        response = await self._request(
+            "POST",
+            "/internal/tick",
+            json=request.model_dump(mode="json"),
+        )
+        response.raise_for_status()
+        return InternalTickResponse.model_validate(response.json())
 
 
 class MockEscapementGearClient:
@@ -208,47 +206,26 @@ class MockEscapementGearClient:
         )
 
 
-class HttpChimeRegulatorClient:
+class HttpChimeRegulatorClient(_BaseHttpClient):
     """HTTP downstream client for chime-regulator with OIDC and W3C traceparent."""
-
-    def __init__(
-        self,
-        base_url: str,
-        auth_provider: AuthHeaderProvider,
-        timeout_seconds: float = 5.0,
-        http_client: httpx.AsyncClient | None = None,
-    ) -> None:
-        self._base_url = base_url.rstrip("/")
-        self._auth_provider = auth_provider
-        self._timeout = timeout_seconds
-        self._http_client = http_client
 
     async def record_trace(self, session_id: str, waterfall: TraceWaterfall) -> TracesResponse:
         """Invoke POST /internal/traces/{session_id} on chime-regulator."""
-        headers = self._auth_provider.get_headers(self._base_url)
-        propagate.inject(headers)
-        async with _AsyncClientContext(self._http_client, self._timeout) as client:
-            response = await client.post(
-                f"{self._base_url}/internal/traces/{session_id}",
-                json=waterfall.model_dump(mode="json"),
-                headers=headers,
-                timeout=self._timeout,
-            )
-            response.raise_for_status()
-            return TracesResponse.model_validate(response.json())
+        encoded_id = quote(session_id, safe="")
+        response = await self._request(
+            "POST",
+            f"/internal/traces/{encoded_id}",
+            json=waterfall.model_dump(mode="json"),
+        )
+        response.raise_for_status()
+        return TracesResponse.model_validate(response.json())
 
     async def get_traces(self, session_id: str) -> TracesResponse:
         """Invoke GET /internal/traces/{session_id} on chime-regulator."""
-        headers = self._auth_provider.get_headers(self._base_url)
-        propagate.inject(headers)
-        async with _AsyncClientContext(self._http_client, self._timeout) as client:
-            response = await client.get(
-                f"{self._base_url}/internal/traces/{session_id}",
-                headers=headers,
-                timeout=self._timeout,
-            )
-            response.raise_for_status()
-            return TracesResponse.model_validate(response.json())
+        encoded_id = quote(session_id, safe="")
+        response = await self._request("GET", f"/internal/traces/{encoded_id}")
+        response.raise_for_status()
+        return TracesResponse.model_validate(response.json())
 
 
 class MockChimeRegulatorClient:
