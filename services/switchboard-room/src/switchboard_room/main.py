@@ -23,6 +23,12 @@ from switchboard_room.client import (
     PendulumCacheClient,
 )
 from switchboard_room.config import Settings, load_settings
+from switchboard_room.field_manual import (
+    CHAMBER_SESSION_INIT_LOGS,
+    CHAMBER_TRACE_INDEXER_DEGRADED_LOG,
+    format_session_resumed_log,
+    format_stage_advanced_log,
+)
 from switchboard_room.models import (
     ActionRequest,
     ActionResponse,
@@ -35,6 +41,7 @@ from switchboard_room.models import (
     TraceWaterfall,
 )
 from switchboard_room.stage1 import (
+    STAGE_1_TARGETS,
     assemble_waterfall,
     build_stage_state,
     evaluate_stage1_action,
@@ -206,10 +213,20 @@ def create_app(
                         stage_completed=False,
                     )
                     await _set_cached_state(cache, session_id, cached)
-                    logs = ["Stage 1 initialized. Downstream services are dormant."]
+                    logs = list(CHAMBER_SESSION_INIT_LOGS)
                 else:
                     cached = existing
-                    logs = [f"Stage {cached.stage_id} session resumed."]
+                    warm_count = sum(
+                        1 for target in STAGE_1_TARGETS if target in cached.warm_targets
+                    )
+                    logs = [
+                        format_session_resumed_log(
+                            stage_id=cached.stage_id,
+                            warm_count=warm_count,
+                            total_targets=len(STAGE_1_TARGETS),
+                            stage_completed=cached.stage_completed,
+                        )
+                    ]
                     if req.advance_stage and cached.stage_completed and cached.stage_id < 5:
                         cached = CachedSessionState(
                             session_id=cached.session_id,
@@ -220,7 +237,7 @@ def create_app(
                             stage_completed=False,
                         )
                         await _set_cached_state(cache, cached.session_id, cached)
-                        logs = [f"Advanced to Stage {cached.stage_id}."]
+                        logs = [format_stage_advanced_log(cached.stage_id)]
 
                 gauges = initial_gauges_for_state(cached)
                 try:
@@ -315,9 +332,7 @@ def create_app(
                         body.session_id,
                         exc_info=True,
                     )
-                    chamber_logs.append(
-                        "WARNING: Trace indexer degraded; span snapshot was not persisted."
-                    )
+                    chamber_logs.append(CHAMBER_TRACE_INDEXER_DEGRADED_LOG)
                     waterfall = _mark_trace_indexer_degraded(waterfall)
 
                 state = build_stage_state(
