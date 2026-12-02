@@ -1,17 +1,23 @@
-"""Stage 1 evaluation logic, Field Manual content, gauge physics, and waterfall assembly."""
+"""Stage 1 evaluation logic, gauge physics, and waterfall assembly."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 from uuid import uuid4
 
+from switchboard_room.field_manual import (
+    CHAMBER_ENGAGE_SUCCESS_LOG,
+    CHAMBER_RESET_LOG,
+    STAGE_1_MANUAL,
+    format_calibrate_log,
+    format_engage_failed_log,
+    format_probe_log,
+)
 from switchboard_room.models import (
     CachedSessionState,
     ControlAction,
-    FieldManualContent,
     GaugeReadings,
     InternalTickResponse,
-    RealWorldParallel,
     Span,
     SpanStatus,
     StageState,
@@ -24,30 +30,6 @@ STAGE_1_TARGETS: list[SubsystemTarget] = [
     "escapement-gear",
     "pendulum-cache",
 ]
-
-STAGE_1_MANUAL = FieldManualContent(
-    stage_title="Stage 1: Wake the Tower",
-    how_to_play=[
-        "Select each dormant subsystem target and press PROBE to wake its container.",
-        "Inspect the Trace Waterfall in Trace View to spot cold-start boot latency.",
-        "Once all three subsystems are warm, press ENGAGE to synchronize the tower.",
-    ],
-    stage_hints=[
-        "First PROBE to a dormant service incurs cold-start latency (container.cold_start = true).",
-        "A second PROBE to the same target confirms warm baseline latency.",
-    ],
-    real_world_parallel=RealWorldParallel(
-        title="Scale-to-Zero Cold Starts",
-        summary=(
-            "Serverless containers scale to zero when idle. The first request pays a boot "
-            "penalty visible in distributed traces before settling into warm latency."
-        ),
-        completion_takeaway=(
-            "You identified cold-start spans in the waterfall and verified warm readiness "
-            "across all downstream services."
-        ),
-    ),
-)
 
 
 def _stage1_warm_count(warm_targets: list[SubsystemTarget]) -> int:
@@ -107,7 +89,7 @@ def evaluate_stage1_action(
             reserve_pressure=0.0,
         )
         status: SpanStatus = "OK"
-        log_line = "RESET: All subsystems returned to dormant state."
+        log_line = CHAMBER_RESET_LOG
     elif action == "PROBE":
         if target in STAGE_1_TARGETS and target not in warm_targets:
             warm_targets.append(target)
@@ -132,7 +114,13 @@ def evaluate_stage1_action(
                 reserve_pressure=round(warm_count * 25.0, 1),
             )
         status = tick_resp.status
-        log_line = tick_resp.message
+        log_line = format_probe_log(
+            target=target,
+            cold_start=tick_resp.cold_start,
+            duration_ms=tick_resp.duration_ms,
+            warm_count=warm_count,
+            total_targets=len(STAGE_1_TARGETS),
+        )
     elif action == "CALIBRATE":
         if target not in calibrated_targets:
             calibrated_targets.append(target)
@@ -158,7 +146,7 @@ def evaluate_stage1_action(
                 reserve_pressure=0.0,
             )
         status = tick_resp.status
-        log_line = f"CALIBRATE {target}: trim set to {value}."
+        log_line = format_calibrate_log(target=target, value=value)
     else:  # ENGAGE
         cold_targets = [t for t in STAGE_1_TARGETS if t not in warm_targets]
         if not cold_targets:
@@ -169,7 +157,7 @@ def evaluate_stage1_action(
                 reserve_pressure=85.0,
             )
             status = "OK"
-            log_line = "ENGAGE: All Stage 1 subsystems warm. Tower synchronized."
+            log_line = CHAMBER_ENGAGE_SUCCESS_LOG
         else:
             warm_count = _stage1_warm_count(warm_targets)
             gauges = GaugeReadings(
@@ -178,10 +166,7 @@ def evaluate_stage1_action(
                 reserve_pressure=round(warm_count * 25.0, 1),
             )
             status = "ERROR"
-            log_line = (
-                "ENGAGE failed: dormant subsystems remain "
-                f"({', '.join(cold_targets)}). Probe all targets first."
-            )
+            log_line = format_engage_failed_log(cold_targets=cold_targets)
 
     updated_state = CachedSessionState(
         session_id=cached.session_id,
