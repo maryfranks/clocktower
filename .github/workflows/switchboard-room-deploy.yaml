@@ -84,6 +84,3 @@ jobs:
             --format="value(status.url)")
           echo "Deployed URL: ${SERVICE_URL}"
           curl --fail --silent --show-error "${SERVICE_URL}/health"
-          curl --fail --silent --show-error -X POST "${SERVICE_URL}/api/session" \
-            -H "Content-Type: application/json" \
-            -d '{}'

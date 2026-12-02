@@ -43,6 +43,8 @@ spec:
               value: http
             - name: PENDULUM_CACHE_URL
               value: ${PENDULUM_CACHE_URL}
+            - name: DOWNSTREAM_TIMEOUT_SECONDS
+              value: "15.0"
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: https://collector.littlefuzzydinos.com/v1/traces
           startupProbe:
