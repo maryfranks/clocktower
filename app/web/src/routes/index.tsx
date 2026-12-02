@@ -1,11 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
-import {
-  advanceStage,
-  createOrResumeSession,
-  executeControlAction,
-  getSessionTraces,
-} from "@/api/clocktowerClient";
+import { advanceStage, createOrResumeSession, executeControlAction } from "@/api/clocktowerClient";
 import {
   SUBSYSTEM_TARGETS,
   type ControlAction,
@@ -42,6 +37,41 @@ export const Route = createFileRoute("/")({
 
 type Panel = "console" | "manual";
 const SESSION_KEY = "clocktower.session";
+const WARM_KEY_PREFIX = "clocktower.warm.";
+
+interface StoredWarm {
+  stage_id: number;
+  targets: SubsystemTarget[];
+}
+
+function loadWarm(sessionId: string, stageId: number): Set<SubsystemTarget> {
+  try {
+    const raw = sessionStorage.getItem(`${WARM_KEY_PREFIX}${sessionId}`);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw) as Partial<StoredWarm>;
+    if (parsed.stage_id !== stageId || !Array.isArray(parsed.targets)) return new Set();
+    return new Set(parsed.targets);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveWarm(sessionId: string, stageId: number, warm: Set<SubsystemTarget>): void {
+  try {
+    const payload: StoredWarm = { stage_id: stageId, targets: [...warm] };
+    sessionStorage.setItem(`${WARM_KEY_PREFIX}${sessionId}`, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+function clearWarm(sessionId: string): void {
+  try {
+    sessionStorage.removeItem(`${WARM_KEY_PREFIX}${sessionId}`);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 const DORMANT_STATE: StageState = {
   stage_id: 1,
@@ -72,11 +102,33 @@ function formatError(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback;
 }
 
-function deriveWarmFromTraces(traces: TraceWaterfall[]): Set<SubsystemTarget> {
-  const warm = new Set<SubsystemTarget>();
-  for (const t of [...traces].reverse()) {
+function deriveWarmFromSession(r: SessionResponse): Set<SubsystemTarget> {
+  const stageTargets = r.state.targets.length > 0 ? r.state.targets : SUBSYSTEM_TARGETS;
+  const validSet = new Set<SubsystemTarget>(stageTargets);
+
+  if (r.state.stage_completed) {
+    return new Set(stageTargets);
+  }
+
+  for (let i = r.state.chamber_logs.length - 1; i >= 0; i--) {
+    const match = /Warmup\s+(\d+)\/(\d+)/i.exec(r.state.chamber_logs[i] ?? "");
+    if (match) {
+      const warmCount = Number(match[1]);
+      const totalCount = Number(match[2]);
+      if (warmCount === 0) return new Set();
+      if (totalCount > 0 && warmCount >= totalCount) return new Set(stageTargets);
+      break;
+    }
+  }
+
+  const warm = new Set<SubsystemTarget>(
+    [...loadWarm(r.session_id, r.state.stage_id)].filter((t) => validSet.has(t)),
+  );
+  for (const t of [...r.recent_traces].reverse()) {
     if (t.action === "RESET") warm.clear();
-    else if (t.action === "PROBE" && t.status === "OK") warm.add(t.target);
+    else if (t.action === "PROBE" && t.status === "OK" && validSet.has(t.target)) {
+      warm.add(t.target);
+    }
   }
   return warm;
 }
@@ -103,7 +155,9 @@ function Index() {
     setTraces(r.recent_traces);
     setTarget(r.state.selected_target);
     setValue(r.state.slider_value);
-    setWarm(deriveWarmFromTraces(r.recent_traces));
+    const reconciledWarm = deriveWarmFromSession(r);
+    saveWarm(r.session_id, r.state.stage_id, reconciledWarm);
+    setWarm(reconciledWarm);
     setCalibrated(false);
     setFocus("manual");
     setTab("how");
@@ -156,16 +210,23 @@ function Index() {
         const wasDone = state.stage_completed;
         setState(r.state);
         setGauges(r.gauges);
-        const t = await getSessionTraces(activeSessionId);
-        setTraces(t.traces);
+        setTarget(r.state.selected_target);
+        setTraces((prev) =>
+          action === "RESET" ? [r.latest_trace] : [r.latest_trace, ...prev].slice(0, 5),
+        );
         if (action === "RESET") {
+          clearWarm(activeSessionId);
           setWarm(new Set());
           setCalibrated(false);
           setFocus("manual");
           setTab("how");
         } else {
           if (action === "PROBE" && r.latest_trace.status === "OK") {
-            setWarm((w) => new Set(w).add(r.latest_trace.target));
+            setWarm((w) => {
+              const next = new Set(w).add(r.latest_trace.target);
+              saveWarm(activeSessionId, r.state.stage_id, next);
+              return next;
+            });
           }
           if (action === "CALIBRATE") setCalibrated(r.latest_trace.status === "OK");
         }
@@ -197,8 +258,13 @@ function Index() {
     }
   }, [applySession, sessionId, state.stage_id]);
 
+  const targets = state.targets.length > 0 ? state.targets : SUBSYSTEM_TARGETS;
   const cycle = (d: -1 | 1) =>
-    setTarget((t) => SUBSYSTEM_TARGETS[(SUBSYSTEM_TARGETS.indexOf(t) + d + 4) % 4]!);
+    setTarget((t) => {
+      const idx = targets.indexOf(t);
+      const base = idx === -1 ? 0 : idx;
+      return targets[(base + d + targets.length) % targets.length]!;
+    });
 
   const panelCls = (p: Panel) =>
     `transition-all duration-500 ease-out md:min-w-0 ${

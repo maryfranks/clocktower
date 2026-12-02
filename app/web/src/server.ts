@@ -89,11 +89,10 @@ export default {
             body: body && body.byteLength > 0 ? body : null,
           });
         } catch (proxyError) {
-          console.error("Proxy fetch failed:", proxyError);
+          console.error(`Proxy fetch failed for ${targetUrl}:`, proxyError);
           return new Response(
             JSON.stringify({
               error: proxyError instanceof Error ? proxyError.message : String(proxyError),
-              targetUrl,
             }),
             {
               status: 502,
