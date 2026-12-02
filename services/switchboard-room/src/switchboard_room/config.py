@@ -24,7 +24,7 @@ class Settings:
     otel_service_name: str = "switchboard-room"
     otel_exporter_otlp_endpoint: str | None = None
     honeycomb_api_key: str | None = None
-    downstream_timeout_seconds: float = 5.0
+    downstream_timeout_seconds: float = 15.0
 
 
 def _parse_mode(env_var: str) -> DownstreamMode:
@@ -36,7 +36,7 @@ def load_settings() -> Settings:
     """Load service settings from process environment variables."""
     raw_env = os.getenv("ENV", "local").strip().lower()
     env: Environment = "prod" if raw_env == "prod" else "local"
-    timeout_raw = os.getenv("DOWNSTREAM_TIMEOUT_SECONDS", "5.0")
+    timeout_raw = os.getenv("DOWNSTREAM_TIMEOUT_SECONDS", "15.0")
 
     return Settings(
         env=env,
