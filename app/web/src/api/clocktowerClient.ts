@@ -1,5 +1,4 @@
-// Client for openapi.yaml gateway endpoints. VITE_USE_MOCK_API defaults to true (local Stage 1 mock).
-import { mockAction, mockCreateSession, mockTraces } from "./mockStage1";
+// Client for openapi.yaml gateway endpoints.
 import type {
   ActionRequest,
   ActionResponse,
@@ -9,8 +8,8 @@ import type {
   TracesResponse,
 } from "./types";
 
-export const USE_MOCK_API = import.meta.env["VITE_USE_MOCK_API"] === "true";
-const BASE = (import.meta.env["VITE_API_BASE_URL"] as string | undefined) ?? "";
+export const USE_MOCK_API = import.meta.env.VITE_USE_MOCK_API === "true";
+const BASE = import.meta.env.VITE_API_BASE_URL ?? "";
 
 /** UI must never see gauge.* span attributes. */
 export function stripGaugeAttributes(trace: TraceWaterfall): TraceWaterfall {
@@ -36,26 +35,36 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function createOrResumeSession(body: SessionRequest = {}): Promise<SessionResponse> {
-  const r = USE_MOCK_API
-    ? (await delay(120), mockCreateSession(body.session_id, body.advance_stage === true))
-    : await http<SessionResponse>("/api/session", { method: "POST", body: JSON.stringify(body) });
+  let r: SessionResponse;
+  if (import.meta.env.VITE_USE_MOCK_API === "true") {
+    const [, { mockCreateSession }] = await Promise.all([delay(120), import("./mockStage1")]);
+    r = mockCreateSession(body.session_id, body.advance_stage === true);
+  } else {
+    r = await http<SessionResponse>("/api/session", { method: "POST", body: JSON.stringify(body) });
+  }
   return { ...r, recent_traces: r.recent_traces.map(stripGaugeAttributes) };
 }
 
 export async function executeControlAction(body: ActionRequest): Promise<ActionResponse> {
   let r: ActionResponse;
-  if (USE_MOCK_API) {
+  if (import.meta.env.VITE_USE_MOCK_API === "true") {
+    const { mockAction } = await import("./mockStage1");
     r = mockAction(body);
     await delay(Math.min(r.latest_trace.total_duration_ms, 2200));
-  } else
+  } else {
     r = await http<ActionResponse>("/api/action", { method: "POST", body: JSON.stringify(body) });
+  }
   return { ...r, latest_trace: stripGaugeAttributes(r.latest_trace) };
 }
 
 export async function getSessionTraces(session_id: string): Promise<TracesResponse> {
-  const r = USE_MOCK_API
-    ? mockTraces(session_id)
-    : await http<TracesResponse>(`/api/traces/${encodeURIComponent(session_id)}`);
+  let r: TracesResponse;
+  if (import.meta.env.VITE_USE_MOCK_API === "true") {
+    const { mockTraces } = await import("./mockStage1");
+    r = mockTraces(session_id);
+  } else {
+    r = await http<TracesResponse>(`/api/traces/${encodeURIComponent(session_id)}`);
+  }
   return { ...r, traces: r.traces.slice(0, 5).map(stripGaugeAttributes) };
 }
 

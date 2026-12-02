@@ -17,27 +17,13 @@ export const CALIBRATION_TARGET: SubsystemTarget = "mainspring-drive";
 export const CALIBRATION_VALUE = 75;
 
 const MANUAL: FieldManualContent = {
-  stage_title: "Stage 1 — Wake the Tower",
-  how_to_play: [
-    "The console on the left is the tower switchboard. Everything you can touch lives there.",
-    "Use PREV and NEXT to choose a subsystem. The lever sets a value from 0 to 100 in notches of 5.",
-    "PROBE sends a signal through the chosen subsystem and records a trace. CALIBRATE applies the lever value. ENGAGE asks the tower to run. RESET returns the tower to its overnight state.",
-    "Flip the screen switch to Trace View to read the last five traces. Open a span to see its attributes.",
-    "The three dials report the tower's health. They carry no numbers; read their direction and their calm.",
-  ],
-  stage_hints: [
-    "Every subsystem slept overnight. The first signal through a sleeping gear is slow — look for the long span in Trace View.",
-    "A span attribute will tell you when a gear had to wake from nothing. Probe again and compare durations.",
-    "Resonance drag climbs each time a cold gear wakes. It settles once all four answer quickly.",
-    "The mainspring drive holds the tower's tension. It will only accept calibration once nothing is left cold. Three quarters is the working setting.",
-    "Engage only when every gear is warm and the mains tension has settled.",
-  ],
+  stage_title: "Stage 1",
+  how_to_play: ["How to play step 1", "How to play step 2"],
+  stage_hints: ["Hint 1", "Hint 2"],
   real_world_parallel: {
-    title: "Scale-to-zero and cold starts",
-    summary:
-      "Serverless platforms and autoscaled containers shut idle instances down to save cost. The first request after idle pays for booting a runtime, loading code and opening connections — often seconds instead of milliseconds. Distributed traces expose this as one fat span, usually tagged with an attribute such as faas.coldstart or container.cold_start.",
-    completion_takeaway:
-      "You found the cold path by reading spans, not by guessing. In production, teams warm critical paths with provisioned concurrency, minimum instance counts or synthetic probes, and only tune downstream settings once latency is stable.",
+    title: "Parallel title",
+    summary: "Parallel summary",
+    completion_takeaway: "Completion takeaway",
   },
 };
 
@@ -79,8 +65,7 @@ function toState(s: MockSession): StageState {
     selected_target: s.selected_target,
     slider_value: s.slider_value,
     chamber_logs: s.logs.slice(-12),
-    manual:
-      s.stage_id === 1 ? MANUAL : { ...MANUAL, stage_title: `Stage ${s.stage_id} — Briefing` },
+    manual: s.stage_id === 1 ? MANUAL : { ...MANUAL, stage_title: `Stage ${s.stage_id}` },
   };
 }
 

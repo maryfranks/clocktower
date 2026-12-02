@@ -24,9 +24,13 @@ describe("App routing and workspace integration", () => {
       const IndexComponent = IndexRoute.options.component!;
       render(<IndexComponent />);
 
-      expect(sessionStorage.getItem("clocktower.session")).toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(150);
+      });
 
-      expect(screen.getByText(/Stage 1 — Wake the Tower/i)).toBeInTheDocument();
+      expect(sessionStorage.getItem("clocktower.session")).toMatch(/^sess-/);
+
+      expect(screen.getByText("Stage 1")).toBeInTheDocument();
       expect(screen.getByLabelText("Focus switchboard")).toBeInTheDocument();
 
       fireEvent.keyDown(window, { key: "Escape" });
@@ -61,7 +65,7 @@ describe("App routing and workspace integration", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(200);
       });
-      expect(screen.getByText(/Stage 1 — Wake the Tower/i)).toBeInTheDocument();
+      expect(screen.getByText("Stage 1")).toBeInTheDocument();
 
       fireEvent.click(screen.getByLabelText("Focus switchboard"));
       fireEvent.click(screen.getByRole("button", { name: "RESET" }));
@@ -133,6 +137,9 @@ describe("App routing and workspace integration", () => {
       const IndexComponent = IndexRoute.options.component!;
       render(<IndexComponent />);
 
+      await act(async () => {});
+
+      expect(createSpy).toHaveBeenCalledWith({});
       expect(screen.getAllByText("COLD")).toHaveLength(4);
       fireEvent.click(screen.getByRole("button", { name: "Next target" }));
 
@@ -149,6 +156,96 @@ describe("App routing and workspace integration", () => {
       createSpy.mockRestore();
       actionSpy.mockRestore();
       tracesSpy.mockRestore();
+    }
+  });
+
+  it("displays and dismisses error alert when initial session load fails", async () => {
+    sessionStorage.clear();
+    const createSpy = vi
+      .spyOn(clocktowerClient, "createOrResumeSession")
+      .mockRejectedValueOnce(new Error("Network unreachable"));
+
+    try {
+      const IndexComponent = IndexRoute.options.component!;
+      render(<IndexComponent />);
+
+      await act(async () => {});
+
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(/Network unreachable/i);
+      expect(screen.getByRole("button", { name: "PROBE" })).toBeEnabled();
+
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss error" }));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    } finally {
+      createSpy.mockRestore();
+    }
+  });
+
+  it("displays error alert without crashing when control action fails", async () => {
+    sessionStorage.clear();
+    const base = mockCreateSession();
+    const createSpy = vi
+      .spyOn(clocktowerClient, "createOrResumeSession")
+      .mockResolvedValueOnce(base);
+    const actionSpy = vi
+      .spyOn(clocktowerClient, "executeControlAction")
+      .mockRejectedValueOnce(new Error("503 Service Unavailable"));
+
+    try {
+      const IndexComponent = IndexRoute.options.component!;
+      render(<IndexComponent />);
+      await act(async () => {});
+
+      fireEvent.click(screen.getByLabelText("Focus switchboard"));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "PROBE" }));
+      });
+
+      expect(screen.getByRole("alert")).toHaveTextContent(/503 Service Unavailable/i);
+      expect(screen.getByRole("button", { name: "PROBE" })).toBeEnabled();
+    } finally {
+      createSpy.mockRestore();
+      actionSpy.mockRestore();
+    }
+  });
+
+  it("displays error alert without crashing when stage advancement fails", async () => {
+    sessionStorage.clear();
+    const base = mockCreateSession();
+    const stage2Done = {
+      ...base,
+      state: {
+        ...base.state,
+        stage_id: 2,
+        stage_completed: true,
+        manual: { ...base.state.manual, stage_title: "Stage 2" },
+      },
+    };
+    const createSpy = vi
+      .spyOn(clocktowerClient, "createOrResumeSession")
+      .mockResolvedValueOnce(stage2Done);
+    const advanceSpy = vi
+      .spyOn(clocktowerClient, "advanceStage")
+      .mockRejectedValueOnce(new Error("500 Internal Server Error"));
+
+    try {
+      const IndexComponent = IndexRoute.options.component!;
+      render(<IndexComponent />);
+      await act(async () => {});
+
+      const nextBtn = screen.getByRole("button", { name: "NEXT STAGE" });
+      expect(nextBtn).toBeEnabled();
+
+      await act(async () => {
+        fireEvent.click(nextBtn);
+      });
+
+      expect(screen.getByRole("alert")).toHaveTextContent(/500 Internal Server Error/i);
+      expect(screen.getByRole("button", { name: "NEXT STAGE" })).toBeEnabled();
+    } finally {
+      createSpy.mockRestore();
+      advanceSpy.mockRestore();
     }
   });
 });
