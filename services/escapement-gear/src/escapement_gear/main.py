@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
@@ -86,7 +87,7 @@ def create_app(
                     span=span,
                 )
         finally:
-            flush_tracer_provider(provider)
+            await asyncio.to_thread(flush_tracer_provider, provider)
 
     return app
 
