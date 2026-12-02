@@ -12,78 +12,16 @@ permissions:
   contents: read
   id-token: write
 
-env:
-  SERVICE_NAME: pendulum-cache
-  GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
-  GCP_PROJECT_NUMBER: ${{ vars.GCP_PROJECT_NUMBER }}
-  GCP_REGION: ${{ vars.GCP_REGION }}
-  AR_REPOSITORY: ${{ vars.AR_REPOSITORY }}
-  PENDULUM_CACHE_RUNTIME_SA: ${{ vars.PENDULUM_CACHE_RUNTIME_SA }}
-
 jobs:
   deploy:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v10.3.3
-        with:
-          enable-cache: true
-          working-directory: services/pendulum-cache
-
-      - name: Install dependencies and verify code
-        working-directory: services/pendulum-cache
-        run: |
-          uv sync --frozen
-          uv run ruff check .
-          uv run ruff format --check .
-          uv run mypy src tests
-          uv run pytest
-
-      - name: Authenticate to Google Cloud
-        id: auth
-        uses: google-github-actions/auth@v3
-        with:
-          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
-          service_account: ${{ secrets.GCP_DEPLOYER_SA }}
-
-      - name: Set up Cloud SDK
-        uses: google-github-actions/setup-gcloud@v3
-
-      - name: Configure Docker for Artifact Registry
-        run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
-
-      - name: Build and push container image
-        id: build
-        working-directory: services/pendulum-cache
-        run: |
-          IMAGE_URI="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPOSITORY}/${SERVICE_NAME}:${GITHUB_SHA}"
-          docker build -f deploy/Dockerfile -t "${IMAGE_URI}" .
-          docker push "${IMAGE_URI}"
-          echo "image_uri=${IMAGE_URI}" >> "${GITHUB_OUTPUT}"
-
-      - name: Render and deploy Cloud Run service
-        working-directory: services/pendulum-cache
-        env:
-          PENDULUM_CACHE_IMAGE: ${{ steps.build.outputs.image_uri }}
-        run: |
-          envsubst '${GCP_REGION} ${GCP_PROJECT_NUMBER} ${PENDULUM_CACHE_RUNTIME_SA} ${PENDULUM_CACHE_IMAGE}' < deploy/service.yaml > /tmp/service.rendered.yaml
-          gcloud run services replace /tmp/service.rendered.yaml \
-            --project="${GCP_PROJECT_ID}" \
-            --region="${GCP_REGION}"
-
-      - name: Verify private service URL and unauthenticated rejection
-        run: |
-          SERVICE_URL=$(gcloud run services describe "${SERVICE_NAME}" \
-            --project="${GCP_PROJECT_ID}" \
-            --region="${GCP_REGION}" \
-            --format="value(status.url)")
-          echo "Deployed URL: ${SERVICE_URL}"
-          STATUS=$(curl --silent --output /dev/null --write-out "%{http_code}" "${SERVICE_URL}/health")
-          echo "Unauthenticated /health HTTP status: ${STATUS}"
-          if [ "${STATUS}" != "401" ] && [ "${STATUS}" != "403" ]; then
-            echo "Expected 401 or 403 for unauthenticated request, got ${STATUS}"
-            exit 1
-          fi
+    uses: ./.github/workflows/_service-deploy.yaml
+    with:
+      service_name: pendulum-cache
+      image_var_name: PENDULUM_CACHE_IMAGE
+      runtime_sa_var_name: PENDULUM_CACHE_RUNTIME_SA
+      runtime_sa: ${{ vars.PENDULUM_CACHE_RUNTIME_SA }}
+      envsubst_vars: '${GCP_REGION} ${GCP_PROJECT_NUMBER} ${PENDULUM_CACHE_RUNTIME_SA} ${PENDULUM_CACHE_IMAGE}'
+      gcp_project_number: ${{ vars.GCP_PROJECT_NUMBER }}
+    secrets:
+      GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+      GCP_DEPLOYER_SA: ${{ secrets.GCP_DEPLOYER_SA }}
