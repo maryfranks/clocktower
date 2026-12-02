@@ -6,7 +6,7 @@ on:
       - main
     paths:
       - "services/switchboard-room/**"
-      - ".github/workflows/pr-switchboard-room.yaml"
+      - ".github/workflows/switchboard-room-PR.yaml"
 
 permissions:
   contents: read
@@ -37,7 +37,7 @@ jobs:
         run: uv run ruff format --check .
 
       - name: Typecheck with mypy
-        run: uv run mypy
+        run: uv run mypy src tests
 
       - name: Run unit tests
         run: uv run pytest
