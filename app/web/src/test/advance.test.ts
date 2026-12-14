@@ -31,14 +31,14 @@ describe("advance_stage", () => {
         session_id,
         stage_id: s,
         action: "CALIBRATE",
-        target: "mainspring-drive",
+        target: "switchboard-room",
         value: 75,
       });
       mockAction({
         session_id,
         stage_id: s,
         action: "ENGAGE",
-        target: "mainspring-drive",
+        target: "switchboard-room",
         value: 75,
       });
       mockCreateSession(session_id, true);

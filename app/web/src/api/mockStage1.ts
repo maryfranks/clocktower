@@ -13,7 +13,7 @@ import {
   type TraceWaterfall,
 } from "./types";
 
-export const CALIBRATION_TARGET: SubsystemTarget = "mainspring-drive";
+export const CALIBRATION_TARGET: SubsystemTarget = "switchboard-room";
 export const CALIBRATION_VALUE = 75;
 
 const MANUAL: FieldManualContent = {

@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 SubsystemTarget = Literal[
-    "mainspring-drive",
+    "switchboard-room",
     "chime-regulator",
     "escapement-gear",
     "pendulum-cache",

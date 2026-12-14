@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 ControlAction = Literal["PROBE", "CALIBRATE", "ENGAGE", "RESET"]
 SubsystemTarget = Literal[
-    "mainspring-drive",
+    "switchboard-room",
     "chime-regulator",
     "escapement-gear",
     "pendulum-cache",
