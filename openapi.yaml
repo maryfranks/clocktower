@@ -202,7 +202,7 @@ components:
     SubsystemTarget:
       type: string
       enum:
-        - mainspring-drive
+        - switchboard-room
         - chime-regulator
         - escapement-gear
         - pendulum-cache
@@ -486,4 +486,3 @@ components:
           type: string
         span:
           $ref: "#/components/schemas/Span"
-
