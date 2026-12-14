@@ -16,6 +16,7 @@ interface Props {
   traces: TraceWaterfall[];
   warm: Set<SubsystemTarget>;
   busy: boolean;
+  switchboardWarm?: boolean;
   target: SubsystemTarget;
   value: number;
   calibrated: boolean;
@@ -26,6 +27,8 @@ interface Props {
 
 export function Console(p: Props) {
   const [view, setView] = useState<"chamber" | "trace">("chamber");
+  const switchboardWarm = p.switchboardWarm ?? true;
+  const controlsDisabled = p.busy || !switchboardWarm;
   return (
     <section
       aria-label="Clock tower switchboard"
@@ -75,7 +78,12 @@ export function Console(p: Props) {
         <div className="bezel crt-bezel min-w-0 flex-1 rounded-[22px] p-3">
           <div className="crt-glass phosphor h-full p-3 sm:p-4">
             {view === "chamber" ? (
-              <ChamberView state={p.state} warm={p.warm} busy={p.busy} />
+              <ChamberView
+                state={p.state}
+                warm={p.warm}
+                busy={p.busy}
+                switchboardWarm={switchboardWarm}
+              />
             ) : (
               <TraceView traces={p.traces} />
             )}
@@ -114,7 +122,7 @@ export function Console(p: Props) {
                 max={100}
                 step={5}
                 value={p.value}
-                disabled={p.busy}
+                disabled={controlsDisabled}
                 aria-label="Setting lever"
                 aria-orientation="vertical"
                 onChange={(e) => p.onValue(Number(e.target.value))}
@@ -142,7 +150,7 @@ export function Console(p: Props) {
               aria-label="Previous target"
               title="Previous target"
               onClick={() => p.onTarget(-1)}
-              disabled={p.busy}
+              disabled={controlsDisabled}
               className="step-switch"
             >
               <span aria-hidden="true">◀</span>
@@ -160,7 +168,7 @@ export function Console(p: Props) {
               aria-label="Next target"
               title="Next target"
               onClick={() => p.onTarget(1)}
-              disabled={p.busy}
+              disabled={controlsDisabled}
               className="step-switch"
             >
               <span aria-hidden="true">▶</span>
@@ -174,7 +182,7 @@ export function Console(p: Props) {
             <Button
               variant="hardware"
               key={a}
-              disabled={p.busy}
+              disabled={controlsDisabled}
               onClick={() => p.onAction(a)}
               className="h-10 px-1 text-[11px] font-semibold"
             >

@@ -160,6 +160,56 @@ describe("App routing and workspace integration", () => {
     }
   });
 
+  it("displays cold switchboard state while booting and recovers via retry when initial load fails", async () => {
+    sessionStorage.clear();
+    const base = mockCreateSession();
+    let rejectFirst!: (err: Error) => void;
+    const firstAttempt = new Promise<typeof base>((_, reject) => {
+      rejectFirst = reject;
+    });
+    const createSpy = vi
+      .spyOn(clocktowerClient, "createOrResumeSession")
+      .mockReturnValueOnce(firstAttempt)
+      .mockResolvedValueOnce(base);
+
+    try {
+      const IndexComponent = IndexRoute.options.component!;
+      render(<IndexComponent />);
+
+      // While switchboard-room is cold-starting, all 4 chambers are COLD, cold manual is shown, and controls are disabled
+      expect(screen.getByText("Stage 0 — Waking the Switchboard")).toBeInTheDocument();
+      expect(screen.getByText("Serverless Cold Start")).toBeInTheDocument();
+      expect(screen.getByText("WAKING SWITCHBOARD…")).toBeInTheDocument();
+      expect(screen.getAllByText("COLD")).toHaveLength(4);
+      expect(screen.queryByText("WARM")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "PROBE" })).toBeDisabled();
+      expect(screen.getByLabelText("Setting lever")).toBeDisabled();
+
+      await act(async () => {
+        rejectFirst(new Error("Network unreachable"));
+      });
+
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(/Network unreachable/i);
+      expect(screen.getByText("SWITCHBOARD COLD")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "PROBE" })).toBeDisabled();
+
+      // Clicking RETRY recovers and transitions to Stage 1
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Retry connection" }));
+      });
+
+      expect(createSpy).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.getByText("Stage 1: Wake the Tower")).toBeInTheDocument();
+      expect(screen.getAllByText("WARM")).toHaveLength(1);
+      expect(screen.getAllByText("COLD")).toHaveLength(3);
+      expect(screen.getByRole("button", { name: "PROBE" })).toBeEnabled();
+    } finally {
+      createSpy.mockRestore();
+    }
+  });
+
   it("displays and dismisses error alert when initial session load fails", async () => {
     sessionStorage.clear();
     const createSpy = vi
@@ -174,7 +224,7 @@ describe("App routing and workspace integration", () => {
 
       const alert = screen.getByRole("alert");
       expect(alert).toHaveTextContent(/Network unreachable/i);
-      expect(screen.getByRole("button", { name: "PROBE" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "PROBE" })).toBeDisabled();
 
       fireEvent.click(screen.getByRole("button", { name: "Dismiss error" }));
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();

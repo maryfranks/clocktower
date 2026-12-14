@@ -36,6 +36,19 @@ describe("UI Components", () => {
 
     const { rerender } = render(
       <ChamberView
+        state={{ ...act1.state, chamber_logs: [] }}
+        warm={new Set<SubsystemTarget>()}
+        busy={true}
+        switchboardWarm={false}
+      />,
+    );
+    expect(screen.getByText("WAKING SWITCHBOARD…")).toBeInTheDocument();
+    expect(screen.getByText("> WAKING SWITCHBOARD-ROOM…")).toBeInTheDocument();
+    expect(screen.getAllByText("COLD")).toHaveLength(4);
+    expect(screen.queryByText("WARM")).not.toBeInTheDocument();
+
+    rerender(
+      <ChamberView
         state={act1.state}
         warm={new Set<SubsystemTarget>(["escapement-gear"])}
         busy={true}
