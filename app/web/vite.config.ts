@@ -32,6 +32,7 @@ export default defineConfig(({ command }) => {
             name: "clocktower",
             workers_dev: true,
             preview_urls: true,
+            routes: [{ pattern: "clocktower.littlefuzzydinos.com", custom_domain: true }],
             vars: {
               SWITCHBOARD_URL: "https://switchboard-room-802867741875.us-east1.run.app",
             },
