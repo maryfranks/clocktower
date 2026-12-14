@@ -10,24 +10,28 @@ from switchboard_room.models import (
 
 HOW_TO_PLAY: list[str] = [
     (
-        "Use the PREV and NEXT target selector to cycle through the active downstream "
-        "subsystems in the stage."
+        "Cycle through the active downstream mechanisms using the PREV and NEXT target "
+        "selector."
     ),
     (
-        "Press PROBE to dispatch a diagnostic ping to the selected subsystem, or adjust "
-        "the CALIBRATE trim control when stage tuning is required."
+        "Set numeric calibration values with the notched 0–100 slider (step 5), then "
+        "press CALIBRATE to apply the setting."
     ),
     (
-        "Switch the CRT mode toggle between Chamber View (operational log feed) and Trace "
-        "View (distributed span waterfall) to inspect latency, errors, and span attributes."
+        "Press PROBE to dispatch a read-only diagnostic pulse across the relay console."
     ),
     (
-        "Once the active subsystems meet stage conditions and the analog gauges settle into "
-        "nominal bands, press ENGAGE to synchronize the tower."
+        "Flip the CRT mode switch between Chamber View (relay log feed) and Trace View "
+        "(distributed span waterfall), and use SELECT / EXPAND to inspect individual "
+        "span details."
     ),
     (
-        "Use RESET at any time to clear stage state and return the active subsystems to "
-        "initial conditions."
+        "Throw ENGAGE once the active mechanisms satisfy stage conditions and the analog "
+        "gauges settle into nominal bands."
+    ),
+    (
+        "Use RESET at any time to vent fault states and restore active mechanisms to "
+        "baseline conditions."
     ),
 ]
 
@@ -36,52 +40,61 @@ STAGE_1_MANUAL = FieldManualContent(
     how_to_play=HOW_TO_PLAY,
     stage_hints=[
         (
-            "Initial PROBE requests to a dormant target incur container cold-start latency "
-            "(container.cold_start = true) and spike RESONANCE DRAG."
+            "The harbor master-clock tower has stood mothballed for decades, leaving its "
+            "analog dial plates corroded beyond reading. Select each dormant mechanism "
+            "(pendulum-cache, escapement-gear, chime-regulator) one by one with PREV and "
+            "NEXT, then press PROBE to bring its relay online."
         ),
         (
-            "A follow-up PROBE to an already-warm target drops span duration to baseline and "
-            "lowers RESONANCE DRAG into the steady idle band."
+            "Waking a dormant mechanism incurs initial startup drag (container.cold_start "
+            "= true) and spikes RESONANCE DRAG on the console."
         ),
         (
-            "Monitor RESERVE PRESSURE as you wake each subsystem; it rises in steps until all "
-            "three targets report warm readiness."
+            "Send a second PROBE to an already-warm mechanism to verify smooth steady-state "
+            "response and watch RESONANCE DRAG settle into its low idle band."
         ),
         (
-            "Pressing ENGAGE while any target remains dormant returns an ERROR span and logs "
-            "the remaining cold subsystems in Chamber View."
+            "Watch RESERVE PRESSURE climb in steps as each of the three mechanisms comes "
+            "online; throwing ENGAGE while any mechanism remains cold trips an ERROR span "
+            "instead of synchronizing the harbor time-ball relays."
         ),
     ],
     real_world_parallel=RealWorldParallel(
-        title="Scale-to-Zero Cold Starts",
+        title="Scale-to-Zero Cold Starts & Distributed Tracing",
         summary=(
-            "Serverless platforms such as Cloud Run scale idle containers down to zero instances "
-            "to conserve resources. The first request after idle triggers container "
-            "initialization, runtime startup, and connection setup, producing a visible "
-            "cold-start tail latency spike in distributed traces before subsequent requests "
-            "settle into warm baseline performance."
+            "Production services often fail or slow down before dashboards are instrumented "
+            "or when aggregate metrics hide request-level behavior. Distributed traces "
+            "record the exact path and timing of a single request across coupled services, "
+            "making hidden bottlenecks visible. On serverless platforms such as Cloud Run, "
+            "idle containers scale down to zero instances to conserve resources; the first "
+            "request after idle triggers container initialization, runtime startup, and "
+            "connection setup, producing a sharp cold-start tail-latency spike before "
+            "subsequent requests settle into warm baseline performance."
         ),
         completion_takeaway=(
             "All three clockwork services transitioned from cold-start initialization to warm "
-            "baseline latency. In production systems, distributed trace waterfalls and span "
-            "attributes (container.cold_start) separate one-time boot overhead from steady-state "
-            "service latency."
+            "baseline latency. In production systems, inspecting distributed trace "
+            "waterfalls alongside structured span attributes (such as container.cold_start) "
+            "isolates one-time boot overhead from steady-state application latency without "
+            "relying on guesswork or pre-built dashboards."
         ),
     ),
 )
 
 CHAMBER_SESSION_INIT_LOGS: tuple[str, ...] = (
-    "CHAMBER ONLINE: Stage 1 initialized. All downstream subsystems are dormant.",
-    "OPERATOR BRIEF: Select each target with PREV/NEXT and press PROBE to wake containers.",
+    "CHAMBER ONLINE: Harbor master-clock switchboard energized. Downstream relays dormant.",
+    "OPERATOR BRIEF: Select each dormant mechanism with PREV/NEXT and press PROBE to wake.",
 )
 
 CHAMBER_TRACE_INDEXER_DEGRADED_LOG = (
-    "WARNING: Trace indexer degraded; span snapshot was not persisted."
+    "WARNING: Chime relay recorder degraded; trace snapshot was not indexed."
 )
 
-CHAMBER_RESET_LOG = "RESET: All subsystems returned to dormant state. Warmup counters cleared."
+CHAMBER_RESET_LOG = "RESET: Downstream mechanisms returned to dormant state. Warmup counters cleared."
 
-CHAMBER_ENGAGE_SUCCESS_LOG = "ENGAGE: All Stage 1 subsystems verified warm. Tower synchronized."
+CHAMBER_ENGAGE_SUCCESS_LOG = (
+    "ENGAGE: All Stage 1 mechanisms verified warm. Master-clock relays synchronized."
+)
 
 
 def format_session_resumed_log(
@@ -111,8 +124,8 @@ def format_probe_log(
     """Format the Chamber View operational log for a Stage 1 PROBE action."""
     if cold_start:
         return (
-            f"PROBE {target}: cold-start boot completed in {duration_ms}ms "
-            f"(container.cold_start = true). Warmup {warm_count}/{total_targets}."
+            f"PROBE {target}: cold-start relay initialization completed in {duration_ms}ms. "
+            f"Warmup {warm_count}/{total_targets}."
         )
     return (
         f"PROBE {target}: warm baseline verified in {duration_ms}ms. "
@@ -132,6 +145,6 @@ def format_engage_failed_log(cold_targets: list[SubsystemTarget]) -> str:
     """Format the Chamber View operational log when ENGAGE fails due to dormant targets."""
     remaining = ", ".join(cold_targets)
     return (
-        f"ENGAGE FAILED: Dormant subsystems remain ({remaining}). "
+        f"ENGAGE FAILED: Dormant mechanisms remain ({remaining}). "
         "Probe all targets before engaging."
     )
