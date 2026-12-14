@@ -17,13 +17,22 @@ export const CALIBRATION_TARGET: SubsystemTarget = "switchboard-room";
 export const CALIBRATION_VALUE = 75;
 
 const MANUAL: FieldManualContent = {
-  stage_title: "Stage 1",
-  how_to_play: ["How to play step 1", "How to play step 2"],
-  stage_hints: ["Hint 1", "Hint 2"],
+  stage_title: "Stage 1: Wake the Tower",
+  how_to_play: [
+    'MOCK MODE: Field Manual text is mocked (app/web/src/api/mockStage1.ts). For the real text, run in services/switchboard-room: CHIME_REGULATOR_MODE=mock ESCAPEMENT_GEAR_MODE=mock PENDULUM_CACHE_MODE=mock uv run uvicorn switchboard_room.main:app --port 8000 --reload — then in app/web run: SWITCHBOARD_URL="http://localhost:8000" bun run dev',
+    "Select mechanisms with PREV/NEXT and press PROBE to wake dormant relays.",
+    "Flip between Chamber View and Trace View to inspect span waterfalls, then press ENGAGE once ready.",
+  ],
+  stage_hints: [
+    "Probe each dormant mechanism one by one to clear initial cold-start drag (container.cold_start = true).",
+    "Pressing ENGAGE while any target remains cold returns an ERROR span.",
+  ],
   real_world_parallel: {
-    title: "Parallel title",
-    summary: "Parallel summary",
-    completion_takeaway: "Completion takeaway",
+    title: "Scale-to-Zero Cold Starts & Distributed Tracing",
+    summary:
+      "Idle serverless containers scale to zero; the first request incurs startup latency before settling into warm baseline performance, visible in distributed trace waterfalls.",
+    completion_takeaway:
+      "All clockwork services transitioned from cold-start initialization to warm baseline latency.",
   },
 };
 

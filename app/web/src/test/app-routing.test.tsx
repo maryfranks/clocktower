@@ -29,7 +29,7 @@ describe("App routing and workspace integration", () => {
 
       expect(sessionStorage.getItem("clocktower.session")).toMatch(/^sess-/);
 
-      expect(screen.getByText("Stage 1")).toBeInTheDocument();
+      expect(screen.getByText("Stage 1: Wake the Tower")).toBeInTheDocument();
       expect(screen.getByLabelText("Focus switchboard")).toBeInTheDocument();
 
       fireEvent.keyDown(window, { key: "Escape" });
@@ -64,7 +64,7 @@ describe("App routing and workspace integration", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(200);
       });
-      expect(screen.getByText("Stage 1")).toBeInTheDocument();
+      expect(screen.getByText("Stage 1: Wake the Tower")).toBeInTheDocument();
 
       fireEvent.click(screen.getByLabelText("Focus switchboard"));
       fireEvent.click(screen.getByRole("button", { name: "RESET" }));
