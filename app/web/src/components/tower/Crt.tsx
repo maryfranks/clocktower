@@ -20,18 +20,21 @@ export function ChamberView({
         </span>
       </div>
       <div className="grid grid-cols-2 gap-x-4 gap-y-1">
-        {state.targets.map((t) => (
-          <div
-            key={t}
-            className={`flex justify-between ${t === state.selected_target ? "bg-phosphor-dim/25" : ""} px-1`}
-          >
-            <span>
-              {t === state.selected_target ? "▶ " : "  "}
-              {t.toUpperCase()}
-            </span>
-            <span className={warm.has(t) ? "" : "opacity-60"}>{warm.has(t) ? "WARM" : "COLD"}</span>
-          </div>
-        ))}
+        {state.targets.map((t) => {
+          const isWarm = t === "switchboard-room" || warm.has(t);
+          return (
+            <div
+              key={t}
+              className={`flex justify-between ${t === state.selected_target ? "bg-phosphor-dim/25" : ""} px-1`}
+            >
+              <span>
+                {t === state.selected_target ? "▶ " : "  "}
+                {t.toUpperCase()}
+              </span>
+              <span className={isWarm ? "" : "opacity-60"}>{isWarm ? "WARM" : "COLD"}</span>
+            </div>
+          );
+        })}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto border-t border-phosphor-dim/50 pt-1">
         {[...state.chamber_logs].reverse().map((l, i) => (

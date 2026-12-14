@@ -9,17 +9,12 @@ from switchboard_room.models import (
 )
 
 HOW_TO_PLAY: list[str] = [
-    (
-        "Cycle through the active downstream mechanisms using the PREV and NEXT target "
-        "selector."
-    ),
+    "Cycle through the active downstream mechanisms using the PREV and NEXT target selector.",
     (
         "Set numeric calibration values with the notched 0–100 slider (step 5), then "
         "press CALIBRATE to apply the setting."
     ),
-    (
-        "Press PROBE to dispatch a read-only diagnostic pulse across the relay console."
-    ),
+    "Press PROBE to dispatch a read-only diagnostic pulse across the relay console.",
     (
         "Flip the CRT mode switch between Chamber View (relay log feed) and Trace View "
         "(distributed span waterfall), and use SELECT / EXPAND to inspect individual "
@@ -90,7 +85,9 @@ CHAMBER_TRACE_INDEXER_DEGRADED_LOG = (
     "WARNING: Chime relay recorder degraded; trace snapshot was not indexed."
 )
 
-CHAMBER_RESET_LOG = "RESET: Downstream mechanisms returned to dormant state. Warmup counters cleared."
+CHAMBER_RESET_LOG = (
+    "RESET: Downstream mechanisms returned to dormant state. Warmup counters cleared."
+)
 
 CHAMBER_ENGAGE_SUCCESS_LOG = (
     "ENGAGE: All Stage 1 mechanisms verified warm. Master-clock relays synchronized."
@@ -147,4 +144,18 @@ def format_engage_failed_log(cold_targets: list[SubsystemTarget]) -> str:
     return (
         f"ENGAGE FAILED: Dormant mechanisms remain ({remaining}). "
         "Probe all targets before engaging."
+    )
+
+
+def format_switchboard_probe_blocked_log(cold_targets: list[SubsystemTarget]) -> str:
+    """Format the Stage 1 Chamber View log when probing switchboard-room directly."""
+    if cold_targets:
+        remaining = ", ".join(cold_targets)
+        return (
+            "PROBE switchboard-room: Switchboard already online; system-wide probe "
+            f"unavailable while dormant mechanisms remain ({remaining})."
+        )
+    return (
+        "PROBE switchboard-room: Switchboard already online and all downstream mechanisms "
+        "are warm. Press ENGAGE to synchronize Stage 1."
     )

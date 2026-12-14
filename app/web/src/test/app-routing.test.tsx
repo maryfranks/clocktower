@@ -139,7 +139,8 @@ describe("App routing and workspace integration", () => {
       await act(async () => {});
 
       expect(createSpy).toHaveBeenCalledWith({});
-      expect(screen.getAllByText("COLD")).toHaveLength(4);
+      expect(screen.getAllByText("WARM")).toHaveLength(1);
+      expect(screen.getAllByText("COLD")).toHaveLength(3);
       fireEvent.click(screen.getByRole("button", { name: "Next target" }));
 
       await act(async () => {
@@ -149,8 +150,8 @@ describe("App routing and workspace integration", () => {
       expect(
         screen.getByText(/PROBE CHIME-REGULATOR: WARM RESPONSE RECORDED\./i),
       ).toBeInTheDocument();
-      expect(screen.getAllByText("WARM")).toHaveLength(1);
-      expect(screen.getAllByText("COLD")).toHaveLength(3);
+      expect(screen.getAllByText("WARM")).toHaveLength(2);
+      expect(screen.getAllByText("COLD")).toHaveLength(2);
       expect(tracesSpy).not.toHaveBeenCalled();
     } finally {
       createSpy.mockRestore();

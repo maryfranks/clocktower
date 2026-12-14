@@ -61,7 +61,12 @@ async def test_create_session_with_empty_body(async_client: httpx.AsyncClient) -
     assert parsed.session_id.startswith("sess-")
     assert parsed.state.stage_id == 1
     assert parsed.state.stage_completed is False
-    assert parsed.state.targets == ["chime-regulator", "escapement-gear", "pendulum-cache"]
+    assert parsed.state.targets == [
+        "switchboard-room",
+        "chime-regulator",
+        "escapement-gear",
+        "pendulum-cache",
+    ]
     assert parsed.state.slider_value % 5 == 0
     assert parsed.gauges.mains_tension == 0.0
     assert parsed.recent_traces == []

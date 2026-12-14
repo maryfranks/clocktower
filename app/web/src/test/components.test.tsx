@@ -42,8 +42,8 @@ describe("UI Components", () => {
       />,
     );
     expect(screen.getByText("SIGNAL IN FLIGHT…")).toBeInTheDocument();
-    expect(screen.getByText("WARM")).toBeInTheDocument();
-    expect(screen.getAllByText("COLD")).toHaveLength(3);
+    expect(screen.getAllByText("WARM")).toHaveLength(2);
+    expect(screen.getAllByText("COLD")).toHaveLength(2);
 
     rerender(<TraceView traces={[]} />);
     expect(screen.getByText(/TRACE TAPE EMPTY/i)).toBeInTheDocument();

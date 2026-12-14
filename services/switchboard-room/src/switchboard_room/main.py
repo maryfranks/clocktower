@@ -288,7 +288,7 @@ def create_app(
                         detail=f"Session '{body.session_id}' not found",
                     )
 
-                is_warm = body.target in cached.warm_targets
+                is_warm = body.target == "switchboard-room" or body.target in cached.warm_targets
                 tick_resp = await _call_upstream(
                     "escapement-gear",
                     escapement.tick(
