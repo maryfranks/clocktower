@@ -50,7 +50,7 @@ export const REFERENCE_CONTENT: ReferenceManualContent = {
     {
       title: "The Greenwich Time Ball",
       source: "Royal Museums Greenwich",
-      url: "https://www.rmg.co.uk/stories/topics/time-ball",
+      url: "https://www.rmg.co.uk/stories/time/greenwich-time-ball-one-time-all",
     },
     {
       title: "National Association of Watch & Clock Collectors",
