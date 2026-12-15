@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager, nullcontext
 from typing import Annotated
@@ -303,8 +304,12 @@ def create_app(
                 otel_span.set_attribute("action.value", body.value)
 
                 async with session_locks.get(body.session_id):
+                    cache_started = time.perf_counter()
                     cached = await _call_upstream(
                         "pendulum-cache", cache.get_state(body.session_id)
+                    )
+                    cache_lookup_ms = max(
+                        1, int(round((time.perf_counter() - cache_started) * 1000))
                     )
                     if cached is None:
                         raise HTTPException(
@@ -349,6 +354,7 @@ def create_app(
                     status=status,
                     gauges=gauges,
                     tick_resp=tick_resp,
+                    cache_lookup_ms=cache_lookup_ms,
                 )
                 record_gauge_attributes(otel_span, gauges, waterfall)
 

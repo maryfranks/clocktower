@@ -666,3 +666,42 @@ async def test_concurrent_probes_on_same_session_do_not_overwrite_warm_targets()
     saved = await cache.get_state(session_id)
     assert saved is not None
     assert set(saved.warm_targets) == {"chime-regulator", "escapement-gear"}
+
+
+async def test_action_waterfall_records_measured_pendulum_cache_duration() -> None:
+    class SlowCacheClient(MockPendulumCacheClient):
+        async def get_state(self, session_id: str) -> CachedSessionState | None:
+            await asyncio.sleep(0.05)
+            return await super().get_state(session_id)
+
+    app = create_app(
+        settings=Settings(
+            env="local",
+            chime_regulator_mode="mock",
+            escapement_gear_mode="mock",
+            pendulum_cache_mode="mock",
+        ),
+        cache_client=SlowCacheClient(),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        sess_resp = await client.post("/api/session", json={})
+        session_id = sess_resp.json()["session_id"]
+
+        action_resp = await client.post(
+            "/api/action",
+            json={
+                "session_id": session_id,
+                "stage_id": 1,
+                "action": "PROBE",
+                "target": "pendulum-cache",
+                "value": 50,
+            },
+        )
+
+    assert action_resp.status_code == 200
+    spans = action_resp.json()["latest_trace"]["spans"]
+    cache_span = next(s for s in spans if s["service_name"] == "pendulum-cache")
+    assert cache_span["duration_ms"] >= 40
