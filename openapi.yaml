@@ -224,6 +224,26 @@ components:
           minimum: 0
           maximum: 100
 
+    SpanEvent:
+      type: object
+      required:
+        - name
+        - timestamp_offset_ms
+        - attributes
+      properties:
+        name:
+          type: string
+        timestamp_offset_ms:
+          type: integer
+          minimum: 0
+        attributes:
+          type: object
+          additionalProperties:
+            oneOf:
+              - type: string
+              - type: number
+              - type: boolean
+
     Span:
       type: object
       required:
@@ -262,6 +282,11 @@ components:
               - type: string
               - type: number
               - type: boolean
+        events:
+          type: array
+          default: []
+          items:
+            $ref: "#/components/schemas/SpanEvent"
 
     TraceWaterfall:
       type: object
@@ -307,9 +332,22 @@ components:
 
     FieldManualContent:
       type: object
-      required: [stage_title, how_to_play, stage_hints, real_world_parallel]
+      required:
+        - stage_title
+        - stage_subtitle
+        - premise
+        - objective
+        - how_to_play
+        - stage_hints
+        - real_world_parallel
       properties:
         stage_title:
+          type: string
+        stage_subtitle:
+          type: string
+        premise:
+          type: string
+        objective:
           type: string
         how_to_play:
           type: array
@@ -382,6 +420,10 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/TraceWaterfall"
+        trace_degraded:
+          type: boolean
+          default: false
+          description: True when chime-regulator trace indexing or retrieval is degraded
 
     ActionRequest:
       type: object
@@ -415,6 +457,10 @@ components:
           $ref: "#/components/schemas/GaugeReadings"
         latest_trace:
           $ref: "#/components/schemas/TraceWaterfall"
+        trace_degraded:
+          type: boolean
+          default: false
+          description: True when chime-regulator failed to persist the trace snapshot
 
     TracesResponse:
       type: object
