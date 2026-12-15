@@ -160,8 +160,8 @@ describe("UI Components", () => {
     );
 
     expect(screen.getByText(s.state.manual.stage_subtitle)).toBeInTheDocument();
-    expect(screen.getByText(s.state.manual.premise)).toBeInTheDocument();
-    expect(screen.getByText(s.state.manual.objective)).toBeInTheDocument();
+    expect(screen.getByText(/recommission the harbor/i)).toBeInTheDocument();
+    expect(screen.getByText(/Wake the three dormant downstream mechanisms/i)).toBeInTheDocument();
     expect(screen.getByText(s.state.manual.how_to_play[0]!)).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: "STAGE HINTS" })[0]!);
     expect(onTab).toHaveBeenCalledWith("hints");
@@ -273,5 +273,50 @@ describe("UI Components", () => {
       expect(link).toHaveAttribute("rel", "noopener noreferrer");
       expect(screen.getAllByText(new RegExp(item.source)).length).toBeGreaterThanOrEqual(1);
     }
+  });
+
+  it("FieldManual detects inline reference terms and jumps to highlighted reference concepts", () => {
+    const s = mockCreateSession();
+    const onTab = vi.fn();
+    const onNextStage = vi.fn();
+    const scrollIntoViewMock = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoViewMock;
+
+    const { rerender } = render(
+      <FieldManual
+        manual={s.state.manual}
+        tab="how"
+        onTab={onTab}
+        completed={false}
+        stageId={1}
+        onNextStage={onNextStage}
+        advancing={false}
+      />,
+    );
+
+    const timeBallBtn = screen.getByRole("button", { name: "time-ball circuit" });
+    expect(timeBallBtn).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "master-clock" }).length).toBeGreaterThanOrEqual(
+      1,
+    );
+
+    fireEvent.click(timeBallBtn);
+    expect(onTab).toHaveBeenCalledWith("reference");
+
+    rerender(
+      <FieldManual
+        manual={s.state.manual}
+        tab="reference"
+        onTab={onTab}
+        completed={false}
+        stageId={1}
+        onNextStage={onNextStage}
+        advancing={false}
+      />,
+    );
+
+    const targetConcept = document.getElementById("time-ball-circuit");
+    expect(targetConcept).toHaveAttribute("data-highlighted", "true");
+    expect(scrollIntoViewMock).toHaveBeenCalledWith({ behavior: "smooth", block: "center" });
   });
 });
