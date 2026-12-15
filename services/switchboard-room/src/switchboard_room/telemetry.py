@@ -64,9 +64,9 @@ def create_tracer_provider(settings: Settings) -> TracerProvider:
     return provider
 
 
-def flush_tracer_provider(provider: TracerProvider) -> None:
-    """Synchronously flush pending spans so Cloud Run does not drop telemetry."""
+def flush_tracer_provider(provider: TracerProvider, timeout_millis: int = 1500) -> None:
+    """Synchronously flush pending spans with a bounded timeout so Cloud Run does not hang."""
     try:
-        provider.force_flush()
+        provider.force_flush(timeout_millis=timeout_millis)
     except Exception:
         logger.warning("Failed to flush OpenTelemetry TracerProvider", exc_info=True)

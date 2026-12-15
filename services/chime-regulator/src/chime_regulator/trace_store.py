@@ -81,5 +81,12 @@ class RedisTraceStore:
         waterfalls: list[TraceWaterfall] = []
         for raw in raw_items:
             text = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
-            waterfalls.append(TraceWaterfall.model_validate_json(text))
+            try:
+                waterfalls.append(TraceWaterfall.model_validate_json(text))
+            except ValueError:
+                logger.warning(
+                    "Skipping invalid trace waterfall payload in Redis for session %s",
+                    session_id,
+                    exc_info=True,
+                )
         return waterfalls

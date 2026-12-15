@@ -78,7 +78,8 @@ export default {
         const accept = request.headers.get("accept");
         if (accept) headers.set("accept", accept);
 
-        const targetUrl = `${switchboardUrl}${url.pathname}${url.search}`;
+        const normalizedSwitchboardUrl = switchboardUrl.replace(/\/+$/, "");
+        const targetUrl = `${normalizedSwitchboardUrl}${url.pathname}${url.search}`;
         const hasBody = request.method !== "GET" && request.method !== "HEAD";
         const body = hasBody ? await request.arrayBuffer() : null;
 
@@ -87,6 +88,7 @@ export default {
             method: request.method,
             headers,
             body: body && body.byteLength > 0 ? body : null,
+            signal: AbortSignal.timeout(20_000),
           });
         } catch (proxyError) {
           console.error(`Proxy fetch failed for ${targetUrl}:`, proxyError);

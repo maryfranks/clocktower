@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator, Awaitable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from typing import Annotated
 from uuid import uuid4
+from weakref import WeakValueDictionary
 
 import httpx
 from fastapi import Body, FastAPI, HTTPException
@@ -57,6 +59,20 @@ from switchboard_room.telemetry import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class _SessionLockRegistry:
+    """Per-session asyncio locks held only while requests are in flight."""
+
+    def __init__(self) -> None:
+        self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+    def get(self, session_id: str) -> asyncio.Lock:
+        lock = self._locks.get(session_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[session_id] = lock
+        return lock
 
 
 async def _call_upstream[T](service_name: str, coro: Awaitable[T]) -> T:
@@ -164,6 +180,7 @@ def create_app(
     chime = chime_client or _build_chime_client(cfg, auth_provider, shared_http_client)
     provider = tracer_provider or create_tracer_provider(cfg)
     tracer = provider.get_tracer("switchboard-room")
+    session_locks = _SessionLockRegistry()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -195,49 +212,54 @@ def create_app(
         req = body or SessionRequest()
         try:
             with tracer.start_as_current_span("switchboard.session") as otel_span:
-                existing = (
-                    await _call_upstream("pendulum-cache", cache.get_state(req.session_id))
+                async with (
+                    session_locks.get(req.session_id)
                     if req.session_id is not None
-                    else None
-                )
-                if existing is None:
-                    session_id = req.session_id or f"sess-{uuid4().hex[:12]}"
-                    cached = CachedSessionState(
-                        session_id=session_id,
-                        stage_id=1,
-                        warm_targets=[],
-                        calibrated_targets=[],
-                        calibration_values={},
-                        stage_completed=False,
+                    else nullcontext()
+                ):
+                    existing = (
+                        await _call_upstream("pendulum-cache", cache.get_state(req.session_id))
+                        if req.session_id is not None
+                        else None
                     )
-                    await _call_upstream("pendulum-cache", cache.set_state(session_id, cached))
-                    logs = list(STAGE_1_LOGS.session_init)
-                else:
-                    cached = existing
-                    warm_count = sum(
-                        1 for target in STAGE_1_TARGETS if target in cached.warm_targets
-                    )
-                    logs = [
-                        format_session_resumed_log(
-                            stage_id=cached.stage_id,
-                            warm_count=warm_count,
-                            total_targets=len(STAGE_1_TARGETS),
-                            stage_completed=cached.stage_completed,
-                        )
-                    ]
-                    if req.advance_stage and cached.stage_completed and cached.stage_id < 5:
+                    if existing is None:
+                        session_id = req.session_id or f"sess-{uuid4().hex[:12]}"
                         cached = CachedSessionState(
-                            session_id=cached.session_id,
-                            stage_id=cached.stage_id + 1,
+                            session_id=session_id,
+                            stage_id=1,
                             warm_targets=[],
                             calibrated_targets=[],
                             calibration_values={},
                             stage_completed=False,
                         )
-                        await _call_upstream(
-                            "pendulum-cache", cache.set_state(cached.session_id, cached)
+                        await _call_upstream("pendulum-cache", cache.set_state(session_id, cached))
+                        logs = list(STAGE_1_LOGS.session_init)
+                    else:
+                        cached = existing
+                        warm_count = sum(
+                            1 for target in STAGE_1_TARGETS if target in cached.warm_targets
                         )
-                        logs = [format_stage_advanced_log(cached.stage_id)]
+                        logs = [
+                            format_session_resumed_log(
+                                stage_id=cached.stage_id,
+                                warm_count=warm_count,
+                                total_targets=len(STAGE_1_TARGETS),
+                                stage_completed=cached.stage_completed,
+                            )
+                        ]
+                        if req.advance_stage and cached.stage_completed and cached.stage_id < 5:
+                            cached = CachedSessionState(
+                                session_id=cached.session_id,
+                                stage_id=cached.stage_id + 1,
+                                warm_targets=[],
+                                calibrated_targets=[],
+                                calibration_values={},
+                                stage_completed=False,
+                            )
+                            await _call_upstream(
+                                "pendulum-cache", cache.set_state(cached.session_id, cached)
+                            )
+                            logs = [format_stage_advanced_log(cached.stage_id)]
 
                 gauges = initial_gauges_for_state(cached)
                 try:
@@ -281,38 +303,47 @@ def create_app(
                 otel_span.set_attribute("action.target", body.target)
                 otel_span.set_attribute("action.value", body.value)
 
-                cached = await _call_upstream("pendulum-cache", cache.get_state(body.session_id))
-                if cached is None:
-                    raise HTTPException(
-                        status_code=404,
-                        detail=f"Session '{body.session_id}' not found",
+                async with session_locks.get(body.session_id):
+                    cache_started = time.perf_counter()
+                    cached = await _call_upstream(
+                        "pendulum-cache", cache.get_state(body.session_id)
+                    )
+                    cache_lookup_ms = max(
+                        1, int(round((time.perf_counter() - cache_started) * 1000))
+                    )
+                    if cached is None:
+                        raise HTTPException(
+                            status_code=404,
+                            detail=f"Session '{body.session_id}' not found",
+                        )
+
+                    is_warm = (
+                        body.target == "switchboard-room" or body.target in cached.warm_targets
+                    )
+                    tick_resp = await _call_upstream(
+                        "escapement-gear",
+                        escapement.tick(
+                            InternalTickRequest(
+                                session_id=body.session_id,
+                                stage_id=body.stage_id,
+                                action=body.action,
+                                target=body.target,
+                                value=body.value,
+                                is_warm=is_warm,
+                            )
+                        ),
                     )
 
-                is_warm = body.target == "switchboard-room" or body.target in cached.warm_targets
-                tick_resp = await _call_upstream(
-                    "escapement-gear",
-                    escapement.tick(
-                        InternalTickRequest(
-                            session_id=body.session_id,
-                            stage_id=body.stage_id,
-                            action=body.action,
-                            target=body.target,
-                            value=body.value,
-                            is_warm=is_warm,
-                        )
-                    ),
-                )
-
-                updated_cached, gauges, status, log_line = evaluate_stage1_action(
-                    cached=cached,
-                    action=body.action,
-                    target=body.target,
-                    value=body.value,
-                    tick_resp=tick_resp,
-                )
-                await _call_upstream(
-                    "pendulum-cache", cache.set_state(body.session_id, updated_cached)
-                )
+                    updated_cached, gauges, status, log_line = evaluate_stage1_action(
+                        cached=cached,
+                        action=body.action,
+                        target=body.target,
+                        value=body.value,
+                        tick_resp=tick_resp,
+                    )
+                    await _call_upstream(
+                        "pendulum-cache", cache.set_state(body.session_id, updated_cached)
+                    )
 
                 span_ctx = otel_span.get_span_context()
                 trace_id = f"{span_ctx.trace_id:032x}" if span_ctx.trace_id != 0 else uuid4().hex
@@ -323,6 +354,7 @@ def create_app(
                     status=status,
                     gauges=gauges,
                     tick_resp=tick_resp,
+                    cache_lookup_ms=cache_lookup_ms,
                 )
                 record_gauge_attributes(otel_span, gauges, waterfall)
 

@@ -215,9 +215,7 @@ function Index() {
         setState(r.state);
         setGauges(r.gauges);
         setTarget(r.state.selected_target);
-        setTraces((prev) =>
-          action === "RESET" ? [r.latest_trace] : [r.latest_trace, ...prev].slice(0, 5),
-        );
+        setTraces((prev) => [r.latest_trace, ...prev].slice(0, 5));
         if (action === "RESET") {
           clearWarm(activeSessionId);
           setWarm(new Set());

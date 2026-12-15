@@ -215,3 +215,19 @@ async def test_w3c_traceparent_context_is_extracted(
     assert f"{spans[0].context.trace_id:032x}" == trace_id_hex
     assert spans[0].parent is not None
     assert f"{spans[0].parent.span_id:016x}" == parent_span_hex
+
+
+async def test_corrupt_trace_entries_in_redis_are_skipped(
+    async_client: httpx.AsyncClient,
+    fake_redis: fakeredis.aioredis.FakeRedis,
+) -> None:
+    valid = _sample_waterfall(trace_id="trace-valid")
+    await fake_redis.lpush("clocktower:traces:sess-corrupt", valid.model_dump_json())  # type: ignore[misc]
+    await fake_redis.lpush("clocktower:traces:sess-corrupt", "{not-valid-json")  # type: ignore[misc]
+
+    async with async_client as client:
+        resp = await client.get("/internal/traces/sess-corrupt")
+
+    assert resp.status_code == 200
+    parsed = TracesResponse.model_validate(resp.json())
+    assert [t.trace_id for t in parsed.traces] == ["trace-valid"]

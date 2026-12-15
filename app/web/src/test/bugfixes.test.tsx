@@ -229,4 +229,29 @@ describe("Frontend bug-fix regressions", () => {
       else process.env["SWITCHBOARD_URL"] = prevUrl;
     }
   });
+
+  it("strips trailing slashes from SWITCHBOARD_URL and sets a fetch timeout signal in server.ts", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const prevUrl = process.env["SWITCHBOARD_URL"];
+    process.env["SWITCHBOARD_URL"] = "http://switchboard.internal:8000///";
+
+    try {
+      const { default: serverHandler } = await import("@/server");
+      const req = new Request("https://tower.example/api/session", { method: "POST" });
+      const res = await serverHandler.fetch(req, {}, {});
+      expect(res.status).toBe(200);
+      expect(fetchSpy).toHaveBeenCalledWith(
+        "http://switchboard.internal:8000/api/session",
+        expect.objectContaining({
+          signal: expect.any(AbortSignal),
+        }),
+      );
+    } finally {
+      fetchSpy.mockRestore();
+      if (prevUrl === undefined) delete process.env["SWITCHBOARD_URL"];
+      else process.env["SWITCHBOARD_URL"] = prevUrl;
+    }
+  });
 });
