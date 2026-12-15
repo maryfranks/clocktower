@@ -1,12 +1,28 @@
 import type { FieldManualContent } from "@/api/types";
 import { Button } from "@/components/ui/button";
+import { REFERENCE_CONTENT } from "@/data/reference";
 
-export type ManualTab = "how" | "hints" | "parallel";
+export type ManualTab = "how" | "hints" | "parallel" | "reference";
 const TABS: { id: ManualTab; label: string }[] = [
   { id: "how", label: "How to Play" },
   { id: "hints", label: "Stage Hints" },
   { id: "parallel", label: "Real-World Parallel" },
+  { id: "reference", label: "Reference" },
 ];
+
+const SUBSYSTEM_TERMS_RE = /(switchboard room|pendulum|escapement gear|chime regulator)/g;
+
+function renderSubsystemEmphasis(text: string) {
+  return text.split(SUBSYSTEM_TERMS_RE).map((part, idx) =>
+    idx % 2 === 1 ? (
+      <strong key={idx} className="font-medium text-ink-950">
+        {part}
+      </strong>
+    ) : (
+      part
+    ),
+  );
+}
 
 export function FieldManual({
   manual,
@@ -110,6 +126,51 @@ export function FieldManual({
                   Finish the stage to read the closing note.
                 </p>
               )}
+            </div>
+          )}
+          {tab === "reference" && (
+            <div className="max-w-[68ch] space-y-6 text-[17px] leading-[1.7]">
+              <div className="space-y-4">
+                <h3 className="text-xl font-medium text-ink-950">{REFERENCE_CONTENT.title}</h3>
+                {REFERENCE_CONTENT.introParagraphs.map((paragraph, idx) => (
+                  <p key={idx}>{idx === 2 ? renderSubsystemEmphasis(paragraph) : paragraph}</p>
+                ))}
+              </div>
+              <hr className="border-paper-800" />
+              <div>
+                <p className="mb-3 font-mono text-[10px] tracking-[0.14em] text-ink-500">
+                  KEY CONCEPTS
+                </p>
+                <dl className="space-y-4">
+                  {REFERENCE_CONTENT.keyConcepts.map((concept) => (
+                    <div key={concept.id} id={concept.id}>
+                      <dt className="font-medium text-ink-950">{concept.term}</dt>
+                      <dd className="mt-1">{concept.definition}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+              <hr className="border-paper-800" />
+              <div>
+                <p className="mb-3 font-mono text-[10px] tracking-[0.14em] text-ink-500">
+                  FURTHER READING
+                </p>
+                <ul className="space-y-2.5">
+                  {REFERENCE_CONTENT.furtherReading.map((item) => (
+                    <li key={item.url}>
+                      <a
+                        href={item.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-medium text-ink-950 underline decoration-ink-500/50 underline-offset-4 hover:decoration-ink-950"
+                      >
+                        {item.title}
+                      </a>
+                      <span className="ml-2 font-mono text-xs text-ink-500">· {item.source}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             </div>
           )}
         </div>

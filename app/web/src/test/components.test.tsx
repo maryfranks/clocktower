@@ -5,6 +5,7 @@ import { stripGaugeAttributes } from "@/api/clocktowerClient";
 import { Console } from "@/components/tower/Console";
 import { ChamberView, TraceView } from "@/components/tower/Crt";
 import { FieldManual } from "@/components/tower/FieldManual";
+import { REFERENCE_CONTENT } from "@/data/reference";
 import { Gauge } from "@/components/tower/Gauge";
 import type { SubsystemTarget } from "@/api/types";
 
@@ -239,5 +240,38 @@ describe("UI Components", () => {
       />,
     );
     expect(screen.queryByRole("button", { name: "NEXT STAGE" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "REFERENCE" })[0]!);
+    expect(onTab).toHaveBeenCalledWith("reference");
+
+    rerender(
+      <FieldManual
+        manual={s.state.manual}
+        tab="reference"
+        onTab={onTab}
+        completed={false}
+        stageId={1}
+        onNextStage={onNextStage}
+        advancing={false}
+      />,
+    );
+    expect(screen.getByText(REFERENCE_CONTENT.title)).toBeInTheDocument();
+    expect(screen.getByText(REFERENCE_CONTENT.introParagraphs[0]!)).toBeInTheDocument();
+    for (const term of ["switchboard room", "pendulum", "escapement gear", "chime regulator"]) {
+      expect(screen.getByText(term).tagName).toBe("STRONG");
+    }
+    for (const concept of REFERENCE_CONTENT.keyConcepts) {
+      const anchor = document.getElementById(concept.id);
+      expect(anchor).toBeInTheDocument();
+      expect(screen.getByText(concept.term)).toBeInTheDocument();
+      expect(screen.getByText(concept.definition)).toBeInTheDocument();
+    }
+    for (const item of REFERENCE_CONTENT.furtherReading) {
+      const link = screen.getByRole("link", { name: item.title });
+      expect(link).toHaveAttribute("href", item.url);
+      expect(link).toHaveAttribute("target", "_blank");
+      expect(link).toHaveAttribute("rel", "noopener noreferrer");
+      expect(screen.getAllByText(new RegExp(item.source)).length).toBeGreaterThanOrEqual(1);
+    }
   });
 });
