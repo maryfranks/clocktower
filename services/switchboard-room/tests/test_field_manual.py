@@ -11,11 +11,9 @@ import httpx
 
 from switchboard_room.config import Settings
 from switchboard_room.field_manual import (
-    CHAMBER_ENGAGE_SUCCESS_LOG,
-    CHAMBER_RESET_LOG,
-    CHAMBER_SESSION_INIT_LOGS,
     CHAMBER_TRACE_INDEXER_DEGRADED_LOG,
     HOW_TO_PLAY,
+    STAGE_1_LOGS,
     STAGE_1_MANUAL,
     format_calibrate_log,
     format_engage_failed_log,
@@ -142,6 +140,9 @@ def _assert_stage_state_matches_openapi(state_payload: dict[str, Any]) -> None:
 
 def test_stage1_manual_fields_are_non_empty() -> None:
     assert STAGE_1_MANUAL.stage_title.strip()
+    assert STAGE_1_MANUAL.stage_subtitle.strip()
+    assert STAGE_1_MANUAL.premise.strip()
+    assert STAGE_1_MANUAL.objective.strip()
     assert STAGE_1_MANUAL.how_to_play == HOW_TO_PLAY
     assert len(HOW_TO_PLAY) >= 3
     assert all(step.strip() for step in HOW_TO_PLAY)
@@ -164,15 +165,18 @@ def test_how_to_play_is_stage_agnostic() -> None:
 def test_manual_and_chamber_logs_adhere_to_design_guardrails() -> None:
     all_texts: list[str] = [
         STAGE_1_MANUAL.stage_title,
+        STAGE_1_MANUAL.stage_subtitle,
+        STAGE_1_MANUAL.premise,
+        STAGE_1_MANUAL.objective,
         *STAGE_1_MANUAL.how_to_play,
         *STAGE_1_MANUAL.stage_hints,
         STAGE_1_MANUAL.real_world_parallel.title,
         STAGE_1_MANUAL.real_world_parallel.summary,
         STAGE_1_MANUAL.real_world_parallel.completion_takeaway,
-        *CHAMBER_SESSION_INIT_LOGS,
+        *STAGE_1_LOGS.session_init,
         CHAMBER_TRACE_INDEXER_DEGRADED_LOG,
-        CHAMBER_RESET_LOG,
-        CHAMBER_ENGAGE_SUCCESS_LOG,
+        STAGE_1_LOGS.reset,
+        STAGE_1_LOGS.engage_success,
         format_session_resumed_log(
             stage_id=1, warm_count=1, total_targets=3, stage_completed=False
         ),
@@ -219,7 +223,7 @@ async def test_session_and_action_stage_state_validate_against_openapi() -> None
         assert sess_resp.status_code == 200
         sess_json = sess_resp.json()
         _assert_stage_state_matches_openapi(sess_json["state"])
-        assert sess_json["state"]["chamber_logs"] == list(CHAMBER_SESSION_INIT_LOGS)
+        assert sess_json["state"]["chamber_logs"] == list(STAGE_1_LOGS.session_init)
 
         session_id = sess_json["session_id"]
         for action in ("PROBE", "CALIBRATE", "ENGAGE", "RESET"):

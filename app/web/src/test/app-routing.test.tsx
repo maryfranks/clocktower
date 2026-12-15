@@ -178,7 +178,7 @@ describe("App routing and workspace integration", () => {
 
       // While switchboard-room is cold-starting, all 4 chambers are COLD, cold manual is shown, and controls are disabled
       expect(screen.getByText("Stage 0 — Waking the Switchboard")).toBeInTheDocument();
-      expect(screen.getByText("Serverless Cold Start")).toBeInTheDocument();
+      expect(screen.getByText("Initial console wake-up and relay handshake.")).toBeInTheDocument();
       expect(screen.getByText("WAKING SWITCHBOARD…")).toBeInTheDocument();
       expect(screen.getAllByText("COLD")).toHaveLength(4);
       expect(screen.queryByText("WARM")).not.toBeInTheDocument();

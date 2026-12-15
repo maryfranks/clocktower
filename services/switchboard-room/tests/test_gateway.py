@@ -465,6 +465,9 @@ async def test_session_request_and_response_conform_strictly_to_openapi_schema(
     }
     assert set(body["state"]["manual"].keys()) == {
         "stage_title",
+        "stage_subtitle",
+        "premise",
+        "objective",
         "how_to_play",
         "stage_hints",
         "real_world_parallel",

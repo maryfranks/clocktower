@@ -6,8 +6,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from switchboard_room.field_manual import (
-    CHAMBER_ENGAGE_SUCCESS_LOG,
-    CHAMBER_RESET_LOG,
+    STAGE_1_LOGS,
     STAGE_1_MANUAL,
     format_calibrate_log,
     format_engage_failed_log,
@@ -97,7 +96,7 @@ def evaluate_stage1_action(
             reserve_pressure=0.0,
         )
         status: SpanStatus = "OK"
-        log_line = CHAMBER_RESET_LOG
+        log_line = STAGE_1_LOGS.reset
     elif action == "PROBE" and target == "switchboard-room":
         cold_targets = [t for t in STAGE_1_TARGETS if t not in warm_targets]
         gauges = initial_gauges_for_state(cached)
@@ -170,7 +169,7 @@ def evaluate_stage1_action(
                 reserve_pressure=85.0,
             )
             status = "OK"
-            log_line = CHAMBER_ENGAGE_SUCCESS_LOG
+            log_line = STAGE_1_LOGS.engage_success
         else:
             warm_count = _stage1_warm_count(warm_targets)
             gauges = GaugeReadings(

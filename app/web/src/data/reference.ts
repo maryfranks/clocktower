@@ -1,7 +1,4 @@
-export type ReferenceTermId =
-  | "time-ball-circuit"
-  | "marine-chronometer"
-  | "master-regulator";
+export type ReferenceTermId = "time-ball-circuit" | "marine-chronometer" | "master-regulator";
 
 export interface ReferenceConcept {
   id: ReferenceTermId;

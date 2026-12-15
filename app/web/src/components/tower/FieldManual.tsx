@@ -62,9 +62,7 @@ export function FieldManual({
           <h2 className="mt-2 text-3xl font-medium leading-tight tracking-tight text-ink-950">
             {manual.stage_title}
           </h2>
-          <p className="mt-1 text-lg font-light italic text-ink-500">
-            {manual.real_world_parallel.title}
-          </p>
+          <p className="mt-1 text-lg font-light italic text-ink-500">{manual.stage_subtitle}</p>
           <hr className="my-5 border-paper-800" />
           {completed && (
             <div
@@ -79,7 +77,27 @@ export function FieldManual({
               </p>
             </div>
           )}
-          {tab === "how" && <Ordered items={manual.how_to_play} />}
+          {tab === "how" && (
+            <div className="max-w-[68ch] space-y-6">
+              <div className="space-y-4 text-[17px] leading-[1.7]">
+                <div>
+                  <p className="font-mono text-[10px] tracking-[0.14em] text-ink-500">PREMISE</p>
+                  <p className="mt-1">{manual.premise}</p>
+                </div>
+                <div>
+                  <p className="font-mono text-[10px] tracking-[0.14em] text-ink-500">OBJECTIVE</p>
+                  <p className="mt-1 font-medium text-ink-950">{manual.objective}</p>
+                </div>
+              </div>
+              <hr className="border-paper-800" />
+              <div>
+                <p className="mb-3 font-mono text-[10px] tracking-[0.14em] text-ink-500">
+                  HOW TO PLAY
+                </p>
+                <Ordered items={manual.how_to_play} />
+              </div>
+            </div>
+          )}
           {tab === "hints" && <Ordered items={manual.stage_hints} hint />}
           {tab === "parallel" && (
             <div className="max-w-[68ch] space-y-4 text-[17px] leading-[1.7]">

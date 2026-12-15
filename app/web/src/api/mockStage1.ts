@@ -18,6 +18,11 @@ export const CALIBRATION_VALUE = 75;
 
 const MANUAL: FieldManualContent = {
   stage_title: "Stage 1: Wake the Tower",
+  stage_subtitle: "Bringing a forgotten harbor landmark back to life.",
+  premise:
+    "You have been brought in to recommission the harbor master-clock tower, whose iron door has been bolted shut since automated radio signals replaced the noon time-ball decades ago. Inside, thick dust coats the bolted steel switchboard, salt air hangs in the stairwell, and the heavy weight-cables hang motionless in the dark shaft below. The Harbor Commission wants the tower restored as a working civic landmark ahead of the centennial shipping season, though the original calibration logs are gone and the brass dial faces have oxidized beyond reading. Only the re-energized relay console before you—and its electrical trace monitor—can tell you what is happening inside the machinery.",
+  objective:
+    "Wake the three dormant downstream mechanisms (pendulum-cache, escapement-gear, and chime-regulator), verify via the trace monitor that each clears its initial cold-start drag into steady warm response, and engage the master-clock relays to restore power to the harbor time-ball circuit.",
   how_to_play: [
     'MOCK MODE: Field Manual text is mocked (app/web/src/api/mockStage1.ts). For the real text, run in services/switchboard-room: CHIME_REGULATOR_MODE=mock ESCAPEMENT_GEAR_MODE=mock PENDULUM_CACHE_MODE=mock uv run uvicorn switchboard_room.main:app --port 8000 --reload — then in app/web run: SWITCHBOARD_URL="http://localhost:8000" bun run dev',
     "Select mechanisms with PREV/NEXT and press PROBE to wake dormant relays.",

@@ -27,8 +27,8 @@ from switchboard_room.client import (
 )
 from switchboard_room.config import Settings, load_settings
 from switchboard_room.field_manual import (
-    CHAMBER_SESSION_INIT_LOGS,
     CHAMBER_TRACE_INDEXER_DEGRADED_LOG,
+    STAGE_1_LOGS,
     format_session_resumed_log,
     format_stage_advanced_log,
 )
@@ -211,7 +211,7 @@ def create_app(
                         stage_completed=False,
                     )
                     await _call_upstream("pendulum-cache", cache.set_state(session_id, cached))
-                    logs = list(CHAMBER_SESSION_INIT_LOGS)
+                    logs = list(STAGE_1_LOGS.session_init)
                 else:
                     cached = existing
                     warm_count = sum(

@@ -122,7 +122,7 @@ def test_probe_transitions_cold_to_warm_and_engage_requires_all_targets() -> Non
     )
     assert status == "OK"
     assert state.stage_completed is True
-    assert "synchronized" in log_line.lower()
+    assert "energized" in log_line.lower()
     assert 40.0 <= engage_gauges.mains_tension <= 65.0
     assert engage_gauges.resonance_drag <= 20.0
     assert engage_gauges.reserve_pressure >= 80.0

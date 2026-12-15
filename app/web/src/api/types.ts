@@ -40,6 +40,9 @@ export interface RealWorldParallel {
 }
 export interface FieldManualContent {
   stage_title: string;
+  stage_subtitle: string;
+  premise: string;
+  objective: string;
   how_to_play: string[];
   stage_hints: string[];
   real_world_parallel: RealWorldParallel;

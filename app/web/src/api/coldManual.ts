@@ -2,6 +2,11 @@ import type { FieldManualContent } from "./types";
 
 export const SWITCHBOARD_COLD_MANUAL: FieldManualContent = {
   stage_title: "Stage 0 — Waking the Switchboard",
+  stage_subtitle: "Initial console wake-up and relay handshake.",
+  premise:
+    "The harbor master-clock switchboard has been scaled down to zero. Its primary control relay is spinning up from cold dormancy before live telemetry can flow.",
+  objective:
+    "Wait for the switchboard-room relay to reach WARM status so the console controls unlock and Stage 1 calibration can begin.",
   how_to_play: [
     "The switchboard itself is powered down and warming up from a cold start.",
     "Watch the CRT chamber grid on the console: all four subsystems begin COLD while the initial signal establishes a session.",
