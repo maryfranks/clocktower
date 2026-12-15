@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -10,11 +11,14 @@ import redis.asyncio as redis_async
 from fastapi import FastAPI, HTTPException, Request
 from opentelemetry import propagate
 from opentelemetry.sdk.trace import TracerProvider
+from redis.exceptions import RedisError
 
 from pendulum_cache.config import Settings, load_settings
 from pendulum_cache.models import CachedSessionState
 from pendulum_cache.store import RedisSessionStateStore, SessionStateStore
 from pendulum_cache.telemetry import create_tracer_provider, flush_tracer_provider
+
+logger = logging.getLogger(__name__)
 
 
 def create_app(
@@ -72,7 +76,18 @@ def create_app(
                 context=parent_ctx,
             ) as otel_span:
                 otel_span.set_attribute("session.id", session_id)
-                state = await store.get_state(session_id)
+                try:
+                    state = await store.get_state(session_id)
+                except (RedisError, OSError) as exc:
+                    logger.warning(
+                        "Failed to read session %s from Redis",
+                        session_id,
+                        exc_info=True,
+                    )
+                    raise HTTPException(
+                        status_code=503,
+                        detail="Session store unavailable",
+                    ) from exc
                 otel_span.set_attribute("cache.hit", state is not None)
                 if state is None:
                     raise HTTPException(
@@ -103,7 +118,18 @@ def create_app(
                         status_code=400,
                         detail="Path session_id does not match payload session_id",
                     )
-                return await store.set_state(session_id, body)
+                try:
+                    return await store.set_state(session_id, body)
+                except (RedisError, OSError) as exc:
+                    logger.warning(
+                        "Failed to write session %s to Redis",
+                        session_id,
+                        exc_info=True,
+                    )
+                    raise HTTPException(
+                        status_code=503,
+                        detail="Session store unavailable",
+                    ) from exc
         finally:
             await asyncio.to_thread(flush_tracer_provider, provider)
 

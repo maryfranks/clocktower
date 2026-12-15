@@ -231,3 +231,35 @@ async def test_cached_session_state_rejects_invalid_openapi_fields(
         resp = await client.post("/internal/state/sess-bad", json=invalid_payload)
 
     assert resp.status_code == 422
+
+
+async def test_redis_errors_return_503_instead_of_unhandled_500() -> None:
+    from redis.exceptions import ConnectionError as RedisConnectionError
+
+    class FailingStore:
+        async def get_state(self, session_id: str) -> CachedSessionState | None:
+            raise RedisConnectionError("Simulated Redis outage")
+
+        async def set_state(self, session_id: str, state: CachedSessionState) -> CachedSessionState:
+            raise RedisConnectionError("Simulated Redis outage")
+
+    app = create_app(settings=Settings(env="local"), state_store=FailingStore())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        get_resp = await client.get("/internal/state/sess-outage")
+        post_resp = await client.post(
+            "/internal/state/sess-outage",
+            json={
+                "session_id": "sess-outage",
+                "stage_id": 1,
+                "warm_targets": [],
+                "calibrated_targets": [],
+                "calibration_values": {},
+                "stage_completed": False,
+            },
+        )
+
+    assert get_resp.status_code == 503
+    assert post_resp.status_code == 503
