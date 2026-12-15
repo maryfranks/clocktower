@@ -320,4 +320,30 @@ describe("UI Components", () => {
     expect(targetConcept).toHaveAttribute("data-highlighted", "true");
     expect(scrollIntoViewMock).toHaveBeenCalledWith({ behavior: "smooth", block: "center" });
   });
+
+  it("FieldManual renders without crashing when legacy backend omits stage_subtitle, premise, and objective", () => {
+    const s = mockCreateSession();
+    const legacyManual = {
+      ...s.state.manual,
+      stage_subtitle: undefined,
+      premise: undefined,
+      objective: undefined,
+    } as unknown as typeof s.state.manual;
+
+    render(
+      <FieldManual
+        manual={legacyManual}
+        tab="how"
+        onTab={vi.fn()}
+        completed={false}
+        stageId={1}
+        onNextStage={vi.fn()}
+        advancing={false}
+      />,
+    );
+
+    expect(screen.getByText(s.state.manual.stage_title)).toBeInTheDocument();
+    expect(screen.queryByText(s.state.manual.real_world_parallel.title)).not.toBeInTheDocument();
+    expect(screen.getByText(s.state.manual.how_to_play[0]!)).toBeInTheDocument();
+  });
 });

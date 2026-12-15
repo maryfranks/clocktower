@@ -27,7 +27,11 @@ function mapPhraseToTermId(phrase: string): ReferenceTermId | null {
   return null;
 }
 
-function renderWithReferenceLinks(text: string, onSelect: (termId: ReferenceTermId) => void) {
+function renderWithReferenceLinks(
+  text: string | undefined,
+  onSelect: (termId: ReferenceTermId) => void,
+) {
+  if (!text) return null;
   return text.split(REFERENCE_TERM_RE).map((part, idx) => {
     const termId = idx % 2 === 1 ? mapPhraseToTermId(part) : null;
     if (!termId) return part;
@@ -134,7 +138,9 @@ export function FieldManual({
           <h2 className="mt-2 text-3xl font-medium leading-tight tracking-tight text-ink-950">
             {manual.stage_title}
           </h2>
-          <p className="mt-1 text-lg font-light italic text-ink-500">{manual.stage_subtitle}</p>
+          {manual.stage_subtitle && (
+            <p className="mt-1 text-lg font-light italic text-ink-500">{manual.stage_subtitle}</p>
+          )}
           <hr className="my-5 border-paper-800" />
           {completed && (
             <div
@@ -151,21 +157,33 @@ export function FieldManual({
           )}
           {tab === "how" && (
             <div className="max-w-[68ch] space-y-6">
-              <div className="space-y-4 text-[17px] leading-[1.7]">
-                <div>
-                  <p className="font-mono text-[10px] tracking-[0.14em] text-ink-500">PREMISE</p>
-                  <p className="mt-1">
-                    {renderWithReferenceLinks(manual.premise, handleReferenceJump)}
-                  </p>
-                </div>
-                <div>
-                  <p className="font-mono text-[10px] tracking-[0.14em] text-ink-500">OBJECTIVE</p>
-                  <p className="mt-1 font-medium text-ink-950">
-                    {renderWithReferenceLinks(manual.objective, handleReferenceJump)}
-                  </p>
-                </div>
-              </div>
-              <hr className="border-paper-800" />
+              {(manual.premise || manual.objective) && (
+                <>
+                  <div className="space-y-4 text-[17px] leading-[1.7]">
+                    {manual.premise && (
+                      <div>
+                        <p className="font-mono text-[10px] tracking-[0.14em] text-ink-500">
+                          PREMISE
+                        </p>
+                        <p className="mt-1">
+                          {renderWithReferenceLinks(manual.premise, handleReferenceJump)}
+                        </p>
+                      </div>
+                    )}
+                    {manual.objective && (
+                      <div>
+                        <p className="font-mono text-[10px] tracking-[0.14em] text-ink-500">
+                          OBJECTIVE
+                        </p>
+                        <p className="mt-1 font-medium text-ink-950">
+                          {renderWithReferenceLinks(manual.objective, handleReferenceJump)}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                  <hr className="border-paper-800" />
+                </>
+              )}
               <div>
                 <p className="mb-3 font-mono text-[10px] tracking-[0.14em] text-ink-500">
                   HOW TO PLAY
