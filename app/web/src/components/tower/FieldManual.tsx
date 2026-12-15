@@ -13,11 +13,13 @@ const TABS: { id: ManualTab; label: string }[] = [
 
 const SUBSYSTEM_TERMS_RE = /(switchboard room|pendulum|escapement gear|chime regulator)/g;
 const REFERENCE_TERM_RE =
-  /\b(time-ball circuits?|marine chronometers?|master regulators?|master-clocks?)\b/gi;
+  /\b(time-ball circuits?|time-balls?|marine chronometers?|master regulators?|master-clocks?)\b/gi;
 
 function mapPhraseToTermId(phrase: string): ReferenceTermId | null {
   const normalized = phrase.toLowerCase().replace(/s$/, "");
-  if (normalized === "time-ball circuit") return "time-ball-circuit";
+  if (normalized === "time-ball circuit" || normalized === "time-ball") {
+    return "time-ball-circuit";
+  }
   if (normalized === "marine chronometer") return "marine-chronometer";
   if (normalized === "master regulator" || normalized === "master-clock") {
     return "master-regulator";

@@ -296,6 +296,7 @@ describe("UI Components", () => {
 
     const timeBallBtn = screen.getByRole("button", { name: "time-ball circuit" });
     expect(timeBallBtn).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "time-ball" })).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "master-clock" }).length).toBeGreaterThanOrEqual(
       1,
     );
