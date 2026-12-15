@@ -63,6 +63,8 @@ async def test_spans_are_emitted_and_flushed_synchronously_per_request() -> None
         traces_resp = await client.get(f"/api/traces/{session_id}")
         assert traces_resp.status_code == 200
         assert flush_spy.call_count == 3
+        for call in flush_spy.call_args_list:
+            assert call.kwargs == {"timeout_millis": 1500}
         assert [s.name for s in exporter.get_finished_spans()] == [
             "switchboard.session",
             "switchboard.action",
