@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 import { advanceStage, createOrResumeSession, executeControlAction } from "@/api/clocktowerClient";
+import { SWITCHBOARD_COLD_MANUAL } from "@/api/coldManual";
 import {
   SUBSYSTEM_TARGETS,
   type ControlAction,
@@ -80,16 +81,7 @@ const DORMANT_STATE: StageState = {
   selected_target: SUBSYSTEM_TARGETS[0]!,
   slider_value: 50,
   chamber_logs: [],
-  manual: {
-    stage_title: "",
-    how_to_play: [],
-    stage_hints: [],
-    real_world_parallel: {
-      title: "",
-      summary: "",
-      completion_takeaway: "",
-    },
-  },
+  manual: SWITCHBOARD_COLD_MANUAL,
 };
 
 const DORMANT_GAUGES: GaugeReadings = {
@@ -141,6 +133,7 @@ function Index() {
   const [target, setTarget] = useState<SubsystemTarget>(DORMANT_STATE.selected_target);
   const [value, setValue] = useState(DORMANT_STATE.slider_value);
   const [busy, setBusy] = useState(false);
+  const [booting, setBooting] = useState(true);
   const [focus, setFocus] = useState<Panel>("manual");
   const [tab, setTab] = useState<ManualTab>("how");
   const [warm, setWarm] = useState<Set<SubsystemTarget>>(new Set());
@@ -163,20 +156,31 @@ function Index() {
     setTab("how");
   }, []);
 
+  const bootstrapSession = useCallback(
+    async (isCancelled?: () => boolean) => {
+      setBooting(true);
+      setError(null);
+      try {
+        const saved = sessionStorage.getItem(SESSION_KEY);
+        const r = await createOrResumeSession(saved ? { session_id: saved } : {});
+        if (!isCancelled?.()) applySession(r);
+      } catch (err: unknown) {
+        if (!isCancelled?.())
+          setError(formatError(err, "Failed to initialize Clock Tower session."));
+      } finally {
+        if (!isCancelled?.()) setBooting(false);
+      }
+    },
+    [applySession],
+  );
+
   useEffect(() => {
     let cancelled = false;
-    const saved = sessionStorage.getItem(SESSION_KEY);
-    createOrResumeSession(saved ? { session_id: saved } : {})
-      .then((r) => {
-        if (!cancelled) applySession(r);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) setError(formatError(err, "Failed to initialize Clock Tower session."));
-      });
+    void bootstrapSession(() => cancelled);
     return () => {
       cancelled = true;
     };
-  }, [applySession]);
+  }, [bootstrapSession]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -279,7 +283,8 @@ function Index() {
       gauges={gauges}
       traces={traces}
       warm={warm}
-      busy={busy}
+      busy={busy || booting}
+      switchboardWarm={sessionId !== null}
       target={target}
       value={value}
       calibrated={calibrated}
@@ -309,14 +314,27 @@ function Index() {
           className="fixed inset-x-4 top-3 z-20 mx-auto flex max-w-xl items-center justify-between gap-3 rounded-sm border border-alarm bg-alarm-bg px-4 py-2 font-mono text-xs text-ink-050 shadow-lg"
         >
           <span>SIGNAL FAULT: {error}</span>
-          <Button
-            variant="instrument"
-            onClick={() => setError(null)}
-            aria-label="Dismiss error"
-            className="h-auto px-2 py-0.5 text-[10px] uppercase tracking-[0.1em]"
-          >
-            DISMISS
-          </Button>
+          <div className="flex shrink-0 items-center gap-2">
+            {sessionId === null && (
+              <Button
+                variant="instrument"
+                disabled={booting}
+                onClick={() => void bootstrapSession()}
+                aria-label="Retry connection"
+                className="h-auto px-2 py-0.5 text-[10px] uppercase tracking-[0.1em]"
+              >
+                {booting ? "RETRYING…" : "RETRY"}
+              </Button>
+            )}
+            <Button
+              variant="instrument"
+              onClick={() => setError(null)}
+              aria-label="Dismiss error"
+              className="h-auto px-2 py-0.5 text-[10px] uppercase tracking-[0.1em]"
+            >
+              DISMISS
+            </Button>
+          </div>
         </div>
       )}
       <div className="workspace-panels mx-auto flex h-full max-w-[1500px] items-stretch gap-6 p-3 pb-16 md:gap-10 md:p-8 md:pb-8">

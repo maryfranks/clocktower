@@ -5,6 +5,7 @@ import { stripGaugeAttributes } from "@/api/clocktowerClient";
 import { Console } from "@/components/tower/Console";
 import { ChamberView, TraceView } from "@/components/tower/Crt";
 import { FieldManual } from "@/components/tower/FieldManual";
+import { REFERENCE_CONTENT } from "@/data/reference";
 import { Gauge } from "@/components/tower/Gauge";
 import type { SubsystemTarget } from "@/api/types";
 
@@ -36,14 +37,27 @@ describe("UI Components", () => {
 
     const { rerender } = render(
       <ChamberView
+        state={{ ...act1.state, chamber_logs: [] }}
+        warm={new Set<SubsystemTarget>()}
+        busy={true}
+        switchboardWarm={false}
+      />,
+    );
+    expect(screen.getByText("WAKING SWITCHBOARD…")).toBeInTheDocument();
+    expect(screen.getByText("> WAKING SWITCHBOARD-ROOM…")).toBeInTheDocument();
+    expect(screen.getAllByText("COLD")).toHaveLength(4);
+    expect(screen.queryByText("WARM")).not.toBeInTheDocument();
+
+    rerender(
+      <ChamberView
         state={act1.state}
         warm={new Set<SubsystemTarget>(["escapement-gear"])}
         busy={true}
       />,
     );
     expect(screen.getByText("SIGNAL IN FLIGHT…")).toBeInTheDocument();
-    expect(screen.getByText("WARM")).toBeInTheDocument();
-    expect(screen.getAllByText("COLD")).toHaveLength(3);
+    expect(screen.getAllByText("WARM")).toHaveLength(2);
+    expect(screen.getAllByText("COLD")).toHaveLength(2);
 
     rerender(<TraceView traces={[]} />);
     expect(screen.getByText(/TRACE TAPE EMPTY/i)).toBeInTheDocument();
@@ -82,7 +96,7 @@ describe("UI Components", () => {
         traces={[]}
         warm={new Set()}
         busy={false}
-        target="mainspring-drive"
+        target="switchboard-room"
         value={50}
         calibrated={false}
         onTarget={onTarget}
@@ -115,7 +129,7 @@ describe("UI Components", () => {
         traces={[]}
         warm={new Set()}
         busy={true}
-        target="mainspring-drive"
+        target="switchboard-room"
         value={75}
         calibrated={true}
         onTarget={onTarget}
@@ -145,7 +159,9 @@ describe("UI Components", () => {
       />,
     );
 
-    expect(screen.getByText(s.state.manual.real_world_parallel.title)).toBeInTheDocument();
+    expect(screen.getByText(s.state.manual.stage_subtitle)).toBeInTheDocument();
+    expect(screen.getByText(/recommission the harbor/i)).toBeInTheDocument();
+    expect(screen.getByText(/Wake the three dormant downstream mechanisms/i)).toBeInTheDocument();
     expect(screen.getByText(s.state.manual.how_to_play[0]!)).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: "STAGE HINTS" })[0]!);
     expect(onTab).toHaveBeenCalledWith("hints");
@@ -224,5 +240,110 @@ describe("UI Components", () => {
       />,
     );
     expect(screen.queryByRole("button", { name: "NEXT STAGE" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "REFERENCE" })[0]!);
+    expect(onTab).toHaveBeenCalledWith("reference");
+
+    rerender(
+      <FieldManual
+        manual={s.state.manual}
+        tab="reference"
+        onTab={onTab}
+        completed={false}
+        stageId={1}
+        onNextStage={onNextStage}
+        advancing={false}
+      />,
+    );
+    expect(screen.getByText(REFERENCE_CONTENT.title)).toBeInTheDocument();
+    expect(screen.getByText(REFERENCE_CONTENT.introParagraphs[0]!)).toBeInTheDocument();
+    for (const term of ["switchboard room", "pendulum", "escapement gear", "chime regulator"]) {
+      expect(screen.getByText(term).tagName).toBe("STRONG");
+    }
+    for (const concept of REFERENCE_CONTENT.keyConcepts) {
+      const anchor = document.getElementById(concept.id);
+      expect(anchor).toBeInTheDocument();
+      expect(screen.getByText(concept.term)).toBeInTheDocument();
+      expect(screen.getByText(concept.definition)).toBeInTheDocument();
+    }
+    for (const item of REFERENCE_CONTENT.furtherReading) {
+      const link = screen.getByRole("link", { name: item.title });
+      expect(link).toHaveAttribute("href", item.url);
+      expect(link).toHaveAttribute("target", "_blank");
+      expect(link).toHaveAttribute("rel", "noopener noreferrer");
+      expect(screen.getAllByText(new RegExp(item.source)).length).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it("FieldManual detects inline reference terms and jumps to highlighted reference concepts", () => {
+    const s = mockCreateSession();
+    const onTab = vi.fn();
+    const onNextStage = vi.fn();
+    const scrollIntoViewMock = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoViewMock;
+
+    const { rerender } = render(
+      <FieldManual
+        manual={s.state.manual}
+        tab="how"
+        onTab={onTab}
+        completed={false}
+        stageId={1}
+        onNextStage={onNextStage}
+        advancing={false}
+      />,
+    );
+
+    const timeBallBtn = screen.getByRole("button", { name: "time-ball circuit" });
+    expect(timeBallBtn).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "time-ball" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "master-clock" }).length).toBeGreaterThanOrEqual(
+      1,
+    );
+
+    fireEvent.click(timeBallBtn);
+    expect(onTab).toHaveBeenCalledWith("reference");
+
+    rerender(
+      <FieldManual
+        manual={s.state.manual}
+        tab="reference"
+        onTab={onTab}
+        completed={false}
+        stageId={1}
+        onNextStage={onNextStage}
+        advancing={false}
+      />,
+    );
+
+    const targetConcept = document.getElementById("time-ball-circuit");
+    expect(targetConcept).toHaveAttribute("data-highlighted", "true");
+    expect(scrollIntoViewMock).toHaveBeenCalledWith({ behavior: "smooth", block: "center" });
+  });
+
+  it("FieldManual renders without crashing when legacy backend omits stage_subtitle, premise, and objective", () => {
+    const s = mockCreateSession();
+    const legacyManual = {
+      ...s.state.manual,
+      stage_subtitle: undefined,
+      premise: undefined,
+      objective: undefined,
+    } as unknown as typeof s.state.manual;
+
+    render(
+      <FieldManual
+        manual={legacyManual}
+        tab="how"
+        onTab={vi.fn()}
+        completed={false}
+        stageId={1}
+        onNextStage={vi.fn()}
+        advancing={false}
+      />,
+    );
+
+    expect(screen.getByText(s.state.manual.stage_title)).toBeInTheDocument();
+    expect(screen.queryByText(s.state.manual.real_world_parallel.title)).not.toBeInTheDocument();
+    expect(screen.getByText(s.state.manual.how_to_play[0]!)).toBeInTheDocument();
   });
 });

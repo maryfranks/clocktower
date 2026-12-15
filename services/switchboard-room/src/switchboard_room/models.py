@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 ControlAction = Literal["PROBE", "CALIBRATE", "ENGAGE", "RESET"]
 SubsystemTarget = Literal[
-    "mainspring-drive",
+    "switchboard-room",
     "chime-regulator",
     "escapement-gear",
     "pendulum-cache",
@@ -63,6 +63,9 @@ class FieldManualContent(BaseModel):
     """Engineer's Field Manual content for the active stage."""
 
     stage_title: str
+    stage_subtitle: str
+    premise: str
+    objective: str
     how_to_play: list[str]
     stage_hints: list[str]
     real_world_parallel: RealWorldParallel

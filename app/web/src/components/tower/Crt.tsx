@@ -6,34 +6,54 @@ export function ChamberView({
   state,
   warm,
   busy,
+  switchboardWarm = true,
 }: {
   state: StageState;
   warm: Set<SubsystemTarget>;
   busy: boolean;
+  switchboardWarm?: boolean;
 }) {
+  const statusLabel = state.stage_completed
+    ? "TOWER RUNNING"
+    : !switchboardWarm && busy
+      ? "WAKING SWITCHBOARD…"
+      : busy
+        ? "SIGNAL IN FLIGHT…"
+        : !switchboardWarm
+          ? "SWITCHBOARD COLD"
+          : "STANDING BY";
+
   return (
     <div className="flex h-full flex-col gap-3 text-[11px] leading-relaxed">
       <div className="flex justify-between border-b border-phosphor-dim/50 pb-1">
-        <span>CHAMBER // {state.manual.stage_title.split("—")[0]?.trim().toUpperCase()}</span>
         <span>
-          {state.stage_completed ? "TOWER RUNNING" : busy ? "SIGNAL IN FLIGHT…" : "STANDING BY"}
+          CHAMBER // {state.manual.stage_title.split("—")[0]?.trim().toUpperCase() || "COLD START"}
         </span>
+        <span>{statusLabel}</span>
       </div>
       <div className="grid grid-cols-2 gap-x-4 gap-y-1">
-        {state.targets.map((t) => (
-          <div
-            key={t}
-            className={`flex justify-between ${t === state.selected_target ? "bg-phosphor-dim/25" : ""} px-1`}
-          >
-            <span>
-              {t === state.selected_target ? "▶ " : "  "}
-              {t.toUpperCase()}
-            </span>
-            <span className={warm.has(t) ? "" : "opacity-60"}>{warm.has(t) ? "WARM" : "COLD"}</span>
-          </div>
-        ))}
+        {state.targets.map((t) => {
+          const isWarm = (t === "switchboard-room" && switchboardWarm) || warm.has(t);
+          return (
+            <div
+              key={t}
+              className={`flex justify-between ${t === state.selected_target ? "bg-phosphor-dim/25" : ""} px-1`}
+            >
+              <span>
+                {t === state.selected_target ? "▶ " : "  "}
+                {t.toUpperCase()}
+              </span>
+              <span className={isWarm ? "" : "opacity-60"}>{isWarm ? "WARM" : "COLD"}</span>
+            </div>
+          );
+        })}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto border-t border-phosphor-dim/50 pt-1">
+        {!switchboardWarm && state.chamber_logs.length === 0 && (
+          <div className="opacity-70">
+            {busy ? "> WAKING SWITCHBOARD-ROOM…" : "> SWITCHBOARD-ROOM OFFLINE."}
+          </div>
+        )}
         {[...state.chamber_logs].reverse().map((l, i) => (
           <div key={i} className={i === 0 ? "" : "opacity-70"}>{`> ${l}`}</div>
         ))}

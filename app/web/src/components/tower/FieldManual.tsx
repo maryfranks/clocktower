@@ -1,12 +1,64 @@
+import { useEffect, useState } from "react";
 import type { FieldManualContent } from "@/api/types";
 import { Button } from "@/components/ui/button";
+import { REFERENCE_CONTENT, type ReferenceTermId } from "@/data/reference";
 
-export type ManualTab = "how" | "hints" | "parallel";
+export type ManualTab = "how" | "hints" | "parallel" | "reference";
 const TABS: { id: ManualTab; label: string }[] = [
   { id: "how", label: "How to Play" },
   { id: "hints", label: "Stage Hints" },
   { id: "parallel", label: "Real-World Parallel" },
+  { id: "reference", label: "Reference" },
 ];
+
+const SUBSYSTEM_TERMS_RE = /(switchboard room|pendulum|escapement gear|chime regulator)/g;
+const REFERENCE_TERM_RE =
+  /\b(time-ball circuits?|time-balls?|marine chronometers?|master regulators?|master-clocks?)\b/gi;
+
+function mapPhraseToTermId(phrase: string): ReferenceTermId | null {
+  const normalized = phrase.toLowerCase().replace(/s$/, "");
+  if (normalized === "time-ball circuit" || normalized === "time-ball") {
+    return "time-ball-circuit";
+  }
+  if (normalized === "marine chronometer") return "marine-chronometer";
+  if (normalized === "master regulator" || normalized === "master-clock") {
+    return "master-regulator";
+  }
+  return null;
+}
+
+function renderWithReferenceLinks(
+  text: string | undefined,
+  onSelect: (termId: ReferenceTermId) => void,
+) {
+  if (!text) return null;
+  return text.split(REFERENCE_TERM_RE).map((part, idx) => {
+    const termId = idx % 2 === 1 ? mapPhraseToTermId(part) : null;
+    if (!termId) return part;
+    return (
+      <button
+        key={idx}
+        type="button"
+        onClick={() => onSelect(termId)}
+        className="inline cursor-pointer font-inherit underline decoration-dotted decoration-brass-700 underline-offset-4 hover:text-ink-950 hover:decoration-solid"
+      >
+        {part}
+      </button>
+    );
+  });
+}
+
+function renderSubsystemEmphasis(text: string) {
+  return text.split(SUBSYSTEM_TERMS_RE).map((part, idx) =>
+    idx % 2 === 1 ? (
+      <strong key={idx} className="font-medium text-ink-950">
+        {part}
+      </strong>
+    ) : (
+      part
+    ),
+  );
+}
 
 export function FieldManual({
   manual,
@@ -25,6 +77,30 @@ export function FieldManual({
   onNextStage: () => void;
   advancing: boolean;
 }) {
+  const [pendingConcept, setPendingConcept] = useState<ReferenceTermId | null>(null);
+  const [highlightedConcept, setHighlightedConcept] = useState<ReferenceTermId | null>(null);
+
+  useEffect(() => {
+    if (tab !== "reference" || !pendingConcept) return;
+    const el = document.getElementById(pendingConcept);
+    el?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    setHighlightedConcept(pendingConcept);
+    setPendingConcept(null);
+  }, [tab, pendingConcept]);
+
+  useEffect(() => {
+    if (!highlightedConcept) return;
+    const timer = window.setTimeout(() => setHighlightedConcept(null), 2000);
+    return () => window.clearTimeout(timer);
+  }, [highlightedConcept]);
+
+  const handleReferenceJump = (termId: ReferenceTermId) => {
+    setPendingConcept(termId);
+    if (tab !== "reference") {
+      onTab("reference");
+    }
+  };
+
   return (
     <section aria-label="Engineer's Field Manual" className="relative flex h-full font-serif">
       <div className="binder-spine flex w-7 shrink-0 flex-col items-center justify-around rounded-l-sm py-8">
@@ -62,9 +138,9 @@ export function FieldManual({
           <h2 className="mt-2 text-3xl font-medium leading-tight tracking-tight text-ink-950">
             {manual.stage_title}
           </h2>
-          <p className="mt-1 text-lg font-light italic text-ink-500">
-            {manual.real_world_parallel.title}
-          </p>
+          {manual.stage_subtitle && (
+            <p className="mt-1 text-lg font-light italic text-ink-500">{manual.stage_subtitle}</p>
+          )}
           <hr className="my-5 border-paper-800" />
           {completed && (
             <div
@@ -79,8 +155,46 @@ export function FieldManual({
               </p>
             </div>
           )}
-          {tab === "how" && <Ordered items={manual.how_to_play} />}
-          {tab === "hints" && <Ordered items={manual.stage_hints} hint />}
+          {tab === "how" && (
+            <div className="max-w-[68ch] space-y-6">
+              {(manual.premise || manual.objective) && (
+                <>
+                  <div className="space-y-4 text-[17px] leading-[1.7]">
+                    {manual.premise && (
+                      <div>
+                        <p className="font-mono text-[10px] tracking-[0.14em] text-ink-500">
+                          PREMISE
+                        </p>
+                        <p className="mt-1">
+                          {renderWithReferenceLinks(manual.premise, handleReferenceJump)}
+                        </p>
+                      </div>
+                    )}
+                    {manual.objective && (
+                      <div>
+                        <p className="font-mono text-[10px] tracking-[0.14em] text-ink-500">
+                          OBJECTIVE
+                        </p>
+                        <p className="mt-1 font-medium text-ink-950">
+                          {renderWithReferenceLinks(manual.objective, handleReferenceJump)}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                  <hr className="border-paper-800" />
+                </>
+              )}
+              <div>
+                <p className="mb-3 font-mono text-[10px] tracking-[0.14em] text-ink-500">
+                  HOW TO PLAY
+                </p>
+                <Ordered items={manual.how_to_play} />
+              </div>
+            </div>
+          )}
+          {tab === "hints" && (
+            <Ordered items={manual.stage_hints} hint onReferenceClick={handleReferenceJump} />
+          )}
           {tab === "parallel" && (
             <div className="max-w-[68ch] space-y-4 text-[17px] leading-[1.7]">
               <h3 className="text-xl font-medium text-ink-950">
@@ -92,6 +206,60 @@ export function FieldManual({
                   Finish the stage to read the closing note.
                 </p>
               )}
+            </div>
+          )}
+          {tab === "reference" && (
+            <div className="max-w-[68ch] space-y-6 text-[17px] leading-[1.7]">
+              <div className="space-y-4">
+                <h3 className="text-xl font-medium text-ink-950">{REFERENCE_CONTENT.title}</h3>
+                {REFERENCE_CONTENT.introParagraphs.map((paragraph, idx) => (
+                  <p key={idx}>{idx === 2 ? renderSubsystemEmphasis(paragraph) : paragraph}</p>
+                ))}
+              </div>
+              <hr className="border-paper-800" />
+              <div>
+                <p className="mb-3 font-mono text-[10px] tracking-[0.14em] text-ink-500">
+                  KEY CONCEPTS
+                </p>
+                <dl className="space-y-4">
+                  {REFERENCE_CONTENT.keyConcepts.map((concept) => (
+                    <div
+                      key={concept.id}
+                      id={concept.id}
+                      data-highlighted={highlightedConcept === concept.id ? "true" : undefined}
+                      className={`-mx-2 rounded-sm px-2 py-1.5 transition-colors duration-500 ${
+                        highlightedConcept === concept.id
+                          ? "bg-brass-300/45 ring-1 ring-brass-700/50"
+                          : ""
+                      }`}
+                    >
+                      <dt className="font-medium text-ink-950">{concept.term}</dt>
+                      <dd className="mt-1">{concept.definition}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+              <hr className="border-paper-800" />
+              <div>
+                <p className="mb-3 font-mono text-[10px] tracking-[0.14em] text-ink-500">
+                  FURTHER READING
+                </p>
+                <ul className="space-y-2.5">
+                  {REFERENCE_CONTENT.furtherReading.map((item) => (
+                    <li key={item.url}>
+                      <a
+                        href={item.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-medium text-ink-950 underline decoration-ink-500/50 underline-offset-4 hover:decoration-ink-950"
+                      >
+                        {item.title}
+                      </a>
+                      <span className="ml-2 font-mono text-xs text-ink-500">· {item.source}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             </div>
           )}
         </div>
@@ -116,7 +284,15 @@ export function FieldManual({
   );
 }
 
-function Ordered({ items, hint }: { items: string[]; hint?: boolean }) {
+function Ordered({
+  items,
+  hint,
+  onReferenceClick,
+}: {
+  items: string[];
+  hint?: boolean;
+  onReferenceClick?: (termId: ReferenceTermId) => void;
+}) {
   return (
     <ol className="max-w-[68ch] space-y-4 text-[17px] leading-[1.7]">
       {items.map((t, i) => (
@@ -129,7 +305,7 @@ function Ordered({ items, hint }: { items: string[]; hint?: boolean }) {
               <summary className="cursor-pointer text-ink-500 group-open:hidden">
                 Reveal hint {i + 1}
               </summary>
-              <span>{t}</span>
+              <span>{onReferenceClick ? renderWithReferenceLinks(t, onReferenceClick) : t}</span>
             </details>
           ) : (
             <span>{t}</span>

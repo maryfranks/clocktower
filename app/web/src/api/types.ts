@@ -1,9 +1,9 @@
 // Types mirror components.schemas in openapi.yaml (The Clock Tower API v1.0.0).
 export type ControlAction = "PROBE" | "CALIBRATE" | "ENGAGE" | "RESET";
 export type SubsystemTarget =
-  "mainspring-drive" | "chime-regulator" | "escapement-gear" | "pendulum-cache";
+  "switchboard-room" | "chime-regulator" | "escapement-gear" | "pendulum-cache";
 export const SUBSYSTEM_TARGETS: SubsystemTarget[] = [
-  "mainspring-drive",
+  "switchboard-room",
   "chime-regulator",
   "escapement-gear",
   "pendulum-cache",
@@ -40,6 +40,9 @@ export interface RealWorldParallel {
 }
 export interface FieldManualContent {
   stage_title: string;
+  stage_subtitle: string;
+  premise: string;
+  objective: string;
   how_to_play: string[];
   stage_hints: string[];
   real_world_parallel: RealWorldParallel;

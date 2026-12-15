@@ -6,12 +6,12 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from switchboard_room.field_manual import (
-    CHAMBER_ENGAGE_SUCCESS_LOG,
-    CHAMBER_RESET_LOG,
+    STAGE_1_LOGS,
     STAGE_1_MANUAL,
     format_calibrate_log,
     format_engage_failed_log,
     format_probe_log,
+    format_switchboard_probe_blocked_log,
 )
 from switchboard_room.models import (
     CachedSessionState,
@@ -26,6 +26,13 @@ from switchboard_room.models import (
 )
 
 STAGE_1_TARGETS: list[SubsystemTarget] = [
+    "chime-regulator",
+    "escapement-gear",
+    "pendulum-cache",
+]
+
+STAGE_1_DISPLAY_TARGETS: list[SubsystemTarget] = [
+    "switchboard-room",
     "chime-regulator",
     "escapement-gear",
     "pendulum-cache",
@@ -89,7 +96,12 @@ def evaluate_stage1_action(
             reserve_pressure=0.0,
         )
         status: SpanStatus = "OK"
-        log_line = CHAMBER_RESET_LOG
+        log_line = STAGE_1_LOGS.reset
+    elif action == "PROBE" and target == "switchboard-room":
+        cold_targets = [t for t in STAGE_1_TARGETS if t not in warm_targets]
+        gauges = initial_gauges_for_state(cached)
+        status = "ERROR"
+        log_line = format_switchboard_probe_blocked_log(cold_targets)
     elif action == "PROBE":
         if target in STAGE_1_TARGETS and target not in warm_targets:
             warm_targets.append(target)
@@ -157,7 +169,7 @@ def evaluate_stage1_action(
                 reserve_pressure=85.0,
             )
             status = "OK"
-            log_line = CHAMBER_ENGAGE_SUCCESS_LOG
+            log_line = STAGE_1_LOGS.engage_success
         else:
             warm_count = _stage1_warm_count(warm_targets)
             gauges = GaugeReadings(
@@ -189,7 +201,7 @@ def build_stage_state(
     return StageState(
         stage_id=cached.stage_id,
         stage_completed=cached.stage_completed,
-        targets=list(STAGE_1_TARGETS),
+        targets=list(STAGE_1_DISPLAY_TARGETS),
         selected_target=selected_target,
         slider_value=slider_value,
         chamber_logs=chamber_logs,

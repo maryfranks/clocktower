@@ -21,13 +21,13 @@ describe("Stage 1 mock", () => {
   });
   it("calibrate 75 on mainspring only after all warm; engage completes; reset clears", () => {
     const { session_id } = mockCreateSession();
-    expect(act(session_id, "CALIBRATE", "mainspring-drive", 75).latest_trace.status).toBe("ERROR");
+    expect(act(session_id, "CALIBRATE", "switchboard-room", 75).latest_trace.status).toBe("ERROR");
     SUBSYSTEM_TARGETS.forEach((t) => act(session_id, "PROBE", t));
-    expect(act(session_id, "CALIBRATE", "mainspring-drive", 70).latest_trace.status).toBe("ERROR");
-    expect(act(session_id, "ENGAGE", "mainspring-drive").state.stage_completed).toBe(false);
-    expect(act(session_id, "CALIBRATE", "mainspring-drive", 75).latest_trace.status).toBe("OK");
-    expect(act(session_id, "ENGAGE", "mainspring-drive").state.stage_completed).toBe(true);
-    act(session_id, "RESET", "mainspring-drive");
+    expect(act(session_id, "CALIBRATE", "switchboard-room", 70).latest_trace.status).toBe("ERROR");
+    expect(act(session_id, "ENGAGE", "switchboard-room").state.stage_completed).toBe(false);
+    expect(act(session_id, "CALIBRATE", "switchboard-room", 75).latest_trace.status).toBe("OK");
+    expect(act(session_id, "ENGAGE", "switchboard-room").state.stage_completed).toBe(true);
+    act(session_id, "RESET", "switchboard-room");
     const s = mockCreateSession(session_id);
     expect(s.state.stage_completed).toBe(false);
     expect(s.recent_traces).toHaveLength(0);
@@ -45,22 +45,22 @@ describe("Stage 1 mock", () => {
     expect(noFit.latest_trace.status).toBe("ERROR");
     expect(tick(noFit).attributes["calibrate.rejected"]).toBe("no_fitting");
 
-    const coldEngage = act(session_id, "ENGAGE", "mainspring-drive");
+    const coldEngage = act(session_id, "ENGAGE", "switchboard-room");
     expect(coldEngage.latest_trace.status).toBe("ERROR");
     expect(tick(coldEngage).attributes["engage.all_warm"]).toBe(false);
 
     SUBSYSTEM_TARGETS.forEach((t) => act(session_id, "PROBE", t));
 
-    const unwoundEngage = act(session_id, "ENGAGE", "mainspring-drive");
+    const unwoundEngage = act(session_id, "ENGAGE", "switchboard-room");
     expect(unwoundEngage.latest_trace.status).toBe("ERROR");
     expect(tick(unwoundEngage).attributes["engage.all_warm"]).toBe(true);
     expect(tick(unwoundEngage).attributes["engage.calibrated"]).toBe(false);
 
-    expect(act(session_id, "CALIBRATE", "mainspring-drive", 75).latest_trace.status).toBe("OK");
-    const overwound = act(session_id, "CALIBRATE", "mainspring-drive", 85);
+    expect(act(session_id, "CALIBRATE", "switchboard-room", 75).latest_trace.status).toBe("OK");
+    const overwound = act(session_id, "CALIBRATE", "switchboard-room", 85);
     expect(overwound.latest_trace.status).toBe("ERROR");
     expect(tick(overwound).attributes["calibrate.rejected"]).toBe("overwound");
-    expect(act(session_id, "ENGAGE", "mainspring-drive").state.stage_completed).toBe(false);
+    expect(act(session_id, "ENGAGE", "switchboard-room").state.stage_completed).toBe(false);
 
     expect(() => act("unknown-sess", "PROBE", "escapement-gear")).toThrow("404 Session not found");
   });

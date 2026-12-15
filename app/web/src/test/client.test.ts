@@ -40,7 +40,7 @@ describe("clocktowerClient", () => {
         session_id: s.session_id,
         stage_id: 1,
         action: "CALIBRATE",
-        target: "mainspring-drive",
+        target: "switchboard-room",
         value: 75,
       });
       await vi.runAllTimersAsync();
@@ -50,7 +50,7 @@ describe("clocktowerClient", () => {
         session_id: s.session_id,
         stage_id: 1,
         action: "ENGAGE",
-        target: "mainspring-drive",
+        target: "switchboard-room",
         value: 75,
       });
       await vi.runAllTimersAsync();

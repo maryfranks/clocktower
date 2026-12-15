@@ -122,7 +122,7 @@ def test_probe_transitions_cold_to_warm_and_engage_requires_all_targets() -> Non
     )
     assert status == "OK"
     assert state.stage_completed is True
-    assert "synchronized" in log_line.lower()
+    assert "energized" in log_line.lower()
     assert 40.0 <= engage_gauges.mains_tension <= 65.0
     assert engage_gauges.resonance_drag <= 20.0
     assert engage_gauges.reserve_pressure >= 80.0
@@ -196,3 +196,38 @@ async def test_probe_persists_warm_targets_in_pendulum_cache() -> None:
         assert cached_after_reset is not None
         assert cached_after_reset.warm_targets == []
         assert cached_after_reset.stage_completed is False
+
+
+def test_probe_switchboard_room_blocked_in_stage1() -> None:
+    cold_state = _empty_state()
+    next_state, gauges, status, log_line = evaluate_stage1_action(
+        cached=cold_state,
+        action="PROBE",
+        target="switchboard-room",
+        value=50,
+        tick_resp=_tick_response(cold_start=False, duration_ms=35),
+    )
+    assert status == "ERROR"
+    assert next_state.warm_targets == []
+    assert "chime-regulator, escapement-gear, pendulum-cache" in log_line
+    assert gauges.resonance_drag == 0.0
+
+    warm_state = CachedSessionState(
+        session_id="sess-stage1",
+        stage_id=1,
+        warm_targets=list(STAGE_1_TARGETS),
+        calibrated_targets=[],
+        calibration_values={},
+        stage_completed=False,
+    )
+    next_warm_state, warm_gauges, warm_status, warm_log = evaluate_stage1_action(
+        cached=warm_state,
+        action="PROBE",
+        target="switchboard-room",
+        value=50,
+        tick_resp=_tick_response(cold_start=False, duration_ms=35),
+    )
+    assert warm_status == "ERROR"
+    assert next_warm_state.stage_completed is False
+    assert "ENGAGE" in warm_log
+    assert warm_gauges.reserve_pressure == 80.0

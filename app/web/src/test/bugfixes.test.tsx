@@ -85,7 +85,7 @@ describe("Frontend bug-fix regressions", () => {
     fireEvent.click(nextBtn);
     fireEvent.click(nextBtn);
     fireEvent.click(nextBtn);
-    expect(screen.queryByText(/mainspring-drive/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^switchboard-room$/i)).not.toBeInTheDocument();
   });
 
   it("persists warm targets across refresh even when recent_traces is empty or >5 actions occurred", async () => {

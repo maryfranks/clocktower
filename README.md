@@ -31,9 +31,44 @@ For full request sequence diagrams, stage physics, and infrastructure details, s
 * **Frontend (`app/web`):** [Bun](https://bun.sh/), Vite, React, TypeScript, TanStack Start
 * **API Contract:** OpenAPI 3.1 (`openapi.yaml` as the single source of truth)
 
-### Running the Services
+### Running Locally
 
-Each microservice manages its own isolated virtual environment and dependencies via `uv`. Open separate terminals for Redis and each service:
+There are three ways to run The Clock Tower locally depending on what you want to test:
+
+#### Option 1: Frontend Only (In-Memory Mock)
+
+* **What's mocked:** All backend endpoints, Stage 1 state, gauges, and trace waterfalls are mocked in the browser (`app/web/src/api/mockStage1.ts`). No Python services or Redis are required.
+* **How to run:**
+  ```bash
+  cd app/web
+  bun install
+  bun run dev
+  ```
+  *(When neither `SWITCHBOARD_URL` nor `VITE_USE_MOCK_API` is set, `bun run dev` defaults to the in-memory mock.)*
+
+#### Option 2: `switchboard-room` + Frontend (Mocked Downstream Services)
+
+* **What's mocked:** `switchboard-room` runs its real FastAPI endpoints, Stage 1 evaluation, and field manual, while `chime-regulator`, `escapement-gear`, and `pendulum-cache` are mocked in-memory inside `switchboard-room`. No Redis or other services are required.
+* **How to run:**
+  1. Start `switchboard-room` on port `8000`:
+     ```bash
+     cd services/switchboard-room
+     CHIME_REGULATOR_MODE=mock \
+     ESCAPEMENT_GEAR_MODE=mock \
+     PENDULUM_CACHE_MODE=mock \
+     uv run uvicorn switchboard_room.main:app --port 8000 --reload
+     ```
+  2. Start `app/web` pointed at `switchboard-room`:
+     ```bash
+     cd app/web
+     bun install
+     SWITCHBOARD_URL="http://localhost:8000" bun run dev
+     ```
+
+#### Option 3: Full Stack (All Services + Redis)
+
+* **What's mocked:** Nothing—all four microservices and Redis run live.
+* **How to run:** Each microservice manages its own isolated virtual environment and dependencies via `uv`. Open separate terminals for Redis and each service:
 
 1. **Start Local Redis**
    ```bash
