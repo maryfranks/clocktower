@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 
 import httpx
@@ -10,12 +11,14 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from switchboard_room.client import MockPendulumCacheClient
+from switchboard_room.client import MockEscapementGearClient, MockPendulumCacheClient
 from switchboard_room.config import Settings
 from switchboard_room.main import create_app
 from switchboard_room.models import (
     ActionResponse,
     CachedSessionState,
+    InternalTickRequest,
+    InternalTickResponse,
     SessionRequest,
     SessionResponse,
     TracesResponse,
@@ -609,3 +612,57 @@ async def test_lifespan_shares_and_closes_http_client() -> None:
         assert shared.is_closed is False
 
     assert shared.is_closed is True
+
+
+async def test_concurrent_probes_on_same_session_do_not_overwrite_warm_targets() -> None:
+    class SlowEscapementClient(MockEscapementGearClient):
+        async def tick(self, request: InternalTickRequest) -> InternalTickResponse:
+            await asyncio.sleep(0.03)
+            return await super().tick(request)
+
+    cache = MockPendulumCacheClient()
+    app = create_app(
+        settings=Settings(
+            env="local",
+            chime_regulator_mode="mock",
+            escapement_gear_mode="mock",
+            pendulum_cache_mode="mock",
+        ),
+        cache_client=cache,
+        escapement_client=SlowEscapementClient(),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        sess_resp = await client.post("/api/session", json={})
+        session_id = sess_resp.json()["session_id"]
+
+        r1, r2 = await asyncio.gather(
+            client.post(
+                "/api/action",
+                json={
+                    "session_id": session_id,
+                    "stage_id": 1,
+                    "action": "PROBE",
+                    "target": "chime-regulator",
+                    "value": 50,
+                },
+            ),
+            client.post(
+                "/api/action",
+                json={
+                    "session_id": session_id,
+                    "stage_id": 1,
+                    "action": "PROBE",
+                    "target": "escapement-gear",
+                    "value": 50,
+                },
+            ),
+        )
+        assert r1.status_code == 200
+        assert r2.status_code == 200
+
+    saved = await cache.get_state(session_id)
+    assert saved is not None
+    assert set(saved.warm_targets) == {"chime-regulator", "escapement-gear"}
