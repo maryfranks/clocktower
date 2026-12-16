@@ -175,10 +175,21 @@ clocktower/
 
 ---
 
-## Roadmap: v3 Honeycomb Integration
+## Implementation Status & Roadmap
 
-Following completion of the core five-stage puzzle loop and automated Cloud Run pipeline, the v3 observability expansion will add live external telemetry export:
+### Phase 1: Core Loop & Baseline Telemetry *(Implemented)*
 
-* **Direct-to-Honeycomb OTLP Export:** Configure OpenTelemetry OTLP/HTTP exporters across `switchboard-room`, `chime-regulator`, `escapement-gear`, and `pendulum-cache` gated by `HONEYCOMB_API_KEY` (continuing to fail open gracefully when unset).
-* **Rich `gauge.*` Telemetry Attributes:** Emit stage-specific physical telemetry on backend spans (`gauge.mains_tension.*`, `gauge.resonance_drag.*`, `gauge.reserve_pressure.*`) for live Honeycomb query boards while stripping `gauge.*` keys in `switchboard-room` before traces reach the browser UI.
-* **Custom Query Boards & Triggers:** Provide companion Honeycomb board definitions showcasing cold-start latency distributions, cache TTL decay curves, and circuit-breaker error spikes.
+* **Full Console & Four-Service Backend:** `app/web` switchboard console paired with `switchboard-room`, `chime-regulator`, `escapement-gear`, and `pendulum-cache` deployed to Cloudflare Workers and Google Cloud Run.
+* **Stage 1 (`Wake the Tower`) & Stage Progression:** End-to-end Stage 1 puzzle loop (cold-start vs. warm latency, `gauge.*` stripping, and `advance_stage` session progression).
+* **Baseline OTLP / Honeycomb Export:** All four services already wire `OTEL_EXPORTER_OTLP_ENDPOINT` and `HONEYCOMB_API_KEY` (failing open when unset), so you can set `HONEYCOMB_API_KEY` locally today to stream Stage 1 traces directly to Honeycomb.
+
+### Phase 2: Stages 2–5 & CI End-to-End Verification *(Planned)*
+
+* **Stages 2–5 Puzzle Mechanics:** Resonance tuning (Stage 2), staggered Redis TTL decay (Stage 3), hidden counterweight attributes (Stage 4), and cascading torque circuit breakers (Stage 5) using the same fixed console UI.
+* **CI-Only E2E Suite (`tests/e2e/`):** Post-deploy verification against live Cloud Run and Upstash Redis endpoints.
+
+### Phase 3: Bring-Your-Own-Honeycomb Local Mode *(Planned)*
+
+* **Local BYO-Key Experience:** Streamlined local quickstart for connecting your own Honeycomb account and playing through all five stages with full external telemetry.
+* **Rich `gauge.*` Telemetry Across All Stages:** Stage-specific physical telemetry (`gauge.mains_tension.*`, `gauge.resonance_drag.*`, `gauge.reserve_pressure.*`) exported to Honeycomb while stripped before traces reach the browser UI.
+* **Custom Query Boards & Triggers:** Companion Honeycomb board definitions showcasing cold-start latency distributions, cache TTL decay curves, and circuit-breaker error spikes.
