@@ -62,8 +62,8 @@
 ### Local Execution & Testing
 * **Environment Switching (`ENV=local` vs `ENV=prod`):** In `ENV=local`, `switchboard-room` skips attaching Google OIDC ID tokens and routes to local service ports over plain HTTP, keeping application business logic identical across environments.
 * **Isolated Unit Tests:** Per-service unit tests (`pytest` + `httpx.AsyncClient`) run completely offline with zero external dependencies—using `fakeredis` (`FakeAsyncRedis`) for in-memory Redis state and TTL simulation, and OpenTelemetry's in-memory span exporter for trace assertions.
-* **Local Integration Tests:** Cross-service integration tests run against local service processes and a local Redis instance to verify multi-service orchestration, graceful partial degradation, and contract compatibility without hitting any cloud endpoints or live telemetry collectors.
-* **CI Integration Verification:** Cloud-backed end-to-end integration tests run exclusively inside GitHub Actions CI workflows, never during local test execution.
+* **Contract-Based Compatibility (No Local Cross-Service Tests):** By design, there are no local multi-service integration tests. `openapi.yaml` is the contract between services, and each service's request/response models must validate strictly against it, so services can be developed and tested in isolation.
+* **CI End-to-End Verification (Planned, [#21](https://github.com/maryfranks/clocktower/issues/21)):** Cloud-backed end-to-end integration tests will run exclusively inside GitHub Actions CI workflows against live Cloud Run endpoints, never during local test execution.
 
 ---
 
