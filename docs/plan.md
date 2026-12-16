@@ -31,20 +31,20 @@
 ## System Architecture & Repo Layout
 
 ### Architectural Principles & Constraints
-* **Zero-Cost Free-Tier Footprint:** Every infrastructure component is engineered to operate comfortably within cloud free-tier quotas—using static edge hosting (Cloudflare Pages), scale-to-zero serverless containers (Cloud Run), and serverless key-value storage (Upstash Redis) with bounded TTLs so memory and request budgets never overrun.
+* **Zero-Cost Free-Tier Footprint:** Every infrastructure component is engineered to operate comfortably within cloud free-tier quotas—using edge hosting (Cloudflare Workers), scale-to-zero serverless containers (Cloud Run), and serverless key-value storage (Upstash Redis) with bounded TTLs so memory and request budgets never overrun.
 * **Stateless Services & Externalized State:** All four backend services are stateless and scale horizontally from zero. Session state, puzzle calibration values, circuit-breaker flags, and short-TTL trace snapshots live exclusively in Upstash Redis via async, non-blocking clients (`redis.asyncio`), preventing in-memory state drift across cold starts or instance replacements.
-* **Independent Deployments & Additive Contracts:** Services communicate over versioned, additive HTTP/JSON contracts (`/v1/...`) where consumers ignore unknown fields and apply safe defaults. Any service can be deployed or rolled back independently without coordinating releases across the stack.
+* **Independent Deployments & Contract-First Schemas:** Services communicate over HTTP/JSON contracts defined in `openapi.yaml` (`/api/*` and `/internal/*`) where consumers ignore unknown fields and apply safe defaults. Any service can be deployed or rolled back independently without coordinating releases across the stack.
 * **Graceful Degradation & Partial Success:** `switchboard-room` orchestrates downstream calls with strict per-hop timeouts so a slow or faulted downstream subsystem degrades only its specific telemetry or readout rather than failing the entire operator action. For example, if `chime-regulator` fails to index a span snapshot, the state update still completes and surfaces a degraded-readout flag to the console.
 * **Sane, Non-Cascading Retries:** Only idempotent diagnostic operations (`PROBE`, trace history reads) perform at most one bounded retry with jitter on transient transport errors. State-mutating actions (`CALIBRATE`, `ENGAGE`, `RESET`) never auto-retry blindly, preventing retry amplification against cold-starting instances or Redis rate limits.
 * **Health Probes & Zero-Secret Client Boundary:** Every service exposes a lightweight `/health` endpoint (verifying process readiness and, where applicable, non-blocking Redis connectivity) for container lifecycle checks. Players access the hosted game with zero API keys, `.env` files, or third-party logins.
 
 ### Infrastructure & Services
-* **Frontend:** Vintage naval/maritime CRT hardware-console SPA hosted on Cloudflare Pages (permanent physical switchboard controls + toggleable monochrome CRT readout screen).
+* **Frontend:** Vintage naval/maritime CRT hardware-console app hosted on Cloudflare Workers (`app/web`, built with Vite, React, TypeScript, TanStack Start, and Nitro).
 * **Backend Microservices (Python 3.12+ / FastAPI on Cloud Run, Tier 1 region):**
-  * `switchboard-room` — Public gateway (mapped to `clocktower.littlefuzzydinos.com/api` behind Cloudflare), session orchestrator, and move-history outline representing the operator's electrical relay console.
-  * `pendulum-cache` — Private service; supplies primary rotational power, stage state, exhibit schematics, and warm/cold Redis cache lookups.
-  * `escapement-gear` — Private service; mechanical timing regulator, puzzle validator, and physical consequence delay engine (`asyncio.sleep`).
-  * `chime-regulator` — Private service; strike-counting mechanism that indexes lightweight span snapshots in Upstash Redis for the in-game Span Inspector.
+  * `switchboard-room` — Public gateway (mapped to `clocktower.littlefuzzydinos.com/api` behind Cloudflare), session orchestrator, stage rule evaluator, and analog gauge physics engine.
+  * `pendulum-cache` — Private service; Redis-backed session state persistence with bounded TTLs.
+  * `escapement-gear` — Private service; mechanical timing and synthetic latency simulator (`asyncio.sleep`).
+  * `chime-regulator` — Private service; Redis-backed rolling trace waterfall indexer for the in-game Span Inspector.
 * **Service-to-Service Security:** Downstream services (`pendulum-cache`, `escapement-gear`, `chime-regulator`) are deployed with `--no-allow-unauthenticated` (`roles/run.invoker` granted exclusively to `switchboard-room`'s service account). `switchboard-room` attaches Google-signed OIDC ID tokens in hosted environments (`ENV=prod`).
 * **Observability Stack (OpenTelemetry, VictoriaMetrics & Grafana):**
   * **Telemetry Emission:** All four FastAPI services emit vendor-agnostic OTLP/HTTP (`https://collector.littlefuzzydinos.com/v1/traces`) and call `provider.forceFlush()` synchronously before returning each HTTP response so scale-to-zero containers never drop or throttle spans on shutdown.
@@ -52,18 +52,18 @@
   * **In-Game Span Inspector:** Powered directly by `chime-regulator` and Upstash Redis—rendering real trace waterfalls immediately in the browser without querying external backends or exposing credentials.
 
 ### Monorepo Layout
-* `/apps/web` — Vite + React + TypeScript vintage maritime-CRT console SPA (Cloudflare Pages).
-* `/services/switchboard-room` — FastAPI gateway & session orchestrator.
-* `/services/pendulum-cache` — FastAPI power source, stage state & cache state.
-* `/services/escapement-gear` — FastAPI timing regulator, puzzle validator & delay engine.
-* `/services/chime-regulator` — FastAPI strike log & trace snapshot indexer.
-* `/packages/otel-contracts` — Shared JSON/YAML semantic convention definitions (`stage.*`, `mechanism.*`, `cache.*`, `circuit_breaker.*`).
+* `/app/web` — Vite + React + TypeScript + TanStack Start vintage maritime-CRT console (Cloudflare Workers).
+* `/services/switchboard-room` — FastAPI public gateway, session orchestrator, stage evaluator, and OTel egress filter.
+* `/services/pendulum-cache` — FastAPI Redis session state persistence service.
+* `/services/escapement-gear` — FastAPI timing and cold-start latency simulator.
+* `/services/chime-regulator` — FastAPI rolling trace waterfall indexer.
+* `/openapi.yaml` — Single source of truth for all public (`/api/*`) and internal (`/internal/*`) HTTP/JSON contracts.
 
 ### Local Execution & Testing
 * **Environment Switching (`ENV=local` vs `ENV=prod`):** In `ENV=local`, `switchboard-room` skips attaching Google OIDC ID tokens and routes to local service ports over plain HTTP, keeping application business logic identical across environments.
 * **Isolated Unit Tests:** Per-service unit tests (`pytest` + `httpx.AsyncClient`) run completely offline with zero external dependencies—using `fakeredis` (`FakeAsyncRedis`) for in-memory Redis state and TTL simulation, and OpenTelemetry's in-memory span exporter for trace assertions.
-* **Local Integration Tests:** Cross-service integration tests run against local service processes and a local Redis instance to verify multi-service orchestration, graceful partial degradation, and contract compatibility without hitting any cloud endpoints or live telemetry collectors.
-* **CI Integration Verification:** Cloud-backed end-to-end integration tests run exclusively inside GitHub Actions CI workflows, never during local test execution.
+* **Contract-Based Compatibility (No Local Cross-Service Tests):** By design, there are no local multi-service integration tests. `openapi.yaml` is the contract between services, and each service's request/response models must validate strictly against it, so services can be developed and tested in isolation.
+* **CI End-to-End Verification (Planned, [#21](https://github.com/maryfranks/clocktower/issues/21)):** Cloud-backed end-to-end integration tests will run exclusively inside GitHub Actions CI workflows against live Cloud Run endpoints, never during local test execution.
 
 ---
 
@@ -103,7 +103,9 @@ To keep the CRT Trace Screen strictly diegetic while teaching real-world observa
 
 ---
 
-## 4. Stage Specifications (Stages 1–5)
+## Stage Specifications (Stages 1–5)
+
+> **Implementation Status:** Stage 1 (`Wake the Tower`) and `advance_stage` session progression are implemented. Stages 2–5 below are planned specifications for v2.
 
 ### Stage Summary Matrix
 
@@ -112,10 +114,8 @@ To keep the CRT Trace Screen strictly diegetic while teaching real-world observa
 | **01** | Wake the Tower | Cold-start vs. warm latency comparison | Duration waterfall comparison | `PROBE`, `CALIBRATE`, `ENGAGE` |
 | **02** | Resonance Tuning | Child-span latency bottleneck isolation | Child-span duration spikes | `PROBE`, `CALIBRATE` |
 | **03** | Cache Warmth & TTL | Cache invalidation & TTL expiration timing | `cache.hit`, `cache.ttl_remaining_ms` | Multi-target `CALIBRATE` + `ENGAGE` |
-| **04** | Hidden Attributes | Structured attribute & event inspection | `mechanism.nominal_load`, Events | Trace Inspector detail view |
+| **04** | Hidden Attributes | Structured attribute & event inspection | `gear.nominal_load`, Events | Trace Inspector detail view |
 | **05** | Cascading Backpressure | Circuit breakers & error state recovery | `span.status = ERROR`, Breaker event | `CALIBRATE`, `RESET` |
-
-## Stage Specifications
 
 ### Stage 1: Wake the Tower
 * **Objective:** Wake the dormant downstream clockwork services from a cold state and verify all subsystems are responsive before engaging the tower.
@@ -166,7 +166,7 @@ To keep the CRT Trace Screen strictly diegetic while teaching real-world observa
 * **Objective:** Achieve sufficient combined torque across all three subsystems without tripping the safety pawl circuit breaker.
 * **Mechanics & Telemetry:**
   * `pendulum-cache`, `escapement-gear`, and `chime-regulator` must produce a combined torque output `>= 120` without exceeding the safety pawl's structural ceiling of `<= 150`.
-  * Pushing combined torque above `150` during `CALIBRATE` or `ENGAGE` trips the safety pawl circuit breaker on `chime-regulator`, marking `span.status = ERROR`, recording a `breaker.tripped` span event, and rejecting downstream work until cleared.
+  * Pushing combined torque above `150` during `CALIBRATE` or `ENGAGE` trips the safety pawl circuit breaker in `switchboard-room` (persisted in `pendulum-cache`), marking `span.status = ERROR`, recording a `breaker.tripped` span event, and rejecting downstream work until cleared.
   * Once tripped, the player must flip `RESET` to bleed off the fault state in Redis before re-calibrating within the `120–150` safe operating window and pressing `ENGAGE`.
 * **Analog Gauge Behavior:**
   * **`MAINS TENSION`:** Climbs steadily toward a weathered red danger zone on the dial as combined torque approaches `150`, then snaps hard past the stop and stays pinned there once the circuit breaker trips until `RESET` clears the fault.
@@ -183,9 +183,9 @@ To keep the CRT Trace Screen strictly diegetic while teaching real-world observa
 ---
 
 ## Phased Rollout
-* **Phase 1 (Initial Production Release):** Ship the full physical console UI, core backend services, OTel telemetry pipeline, and **Stage 1** deployed and playable in production.
-* **Phase 2 (Incremental Stage Rollout):** Deploy **Stages 2–5** incrementally behind the same fixed console layout without requiring any frontend control changes.
-* **Phase 3 (Honeycomb Expansion):** Standalone optional extension adding direct-to-Honeycomb OTLP export and hidden `gauge.*` telemetry across all stages (detailed in the Honeycomb Expansion section).
+* **Phase 1 (Implemented):** Ship the full physical console UI, core backend services, OTel telemetry pipeline, `advance_stage` session progression, and **Stage 1** deployed and playable in production.
+* **Phase 2 (Planned):** Deploy **Stages 2–5** incrementally behind the same fixed console layout without requiring any frontend control changes.
+* **Phase 3 (Partially Implemented / Planned):** Direct-to-Honeycomb OTLP export (`HONEYCOMB_API_KEY` / `OTEL_EXPORTER_OTLP_ENDPOINT`) is wired into all four services; stage-specific Honeycomb query boards and expanded `gauge.*` telemetry across Stages 2–5 are planned.
 
 ---
 
