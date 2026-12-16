@@ -128,6 +128,7 @@ clocktower/
 ├── AGENTS.md                        # Guardrails for AI coding agents (service isolation, contract rules)
 ├── Makefile                         # Unified lint, format, typecheck, and test targets
 ├── README.md                        # Portfolio overview, local development, and roadmap
+├── ai_usage.md                      # AI-assisted development notes and prompts
 ├── openapi.yaml                     # Single source of truth for public & internal REST schemas
 ├── docs/
 │   ├── architecture.md              # System design, sequence flows, and deployment topology
@@ -145,6 +146,11 @@ clocktower/
 │       └── pendulum-cache-{PR,deploy}.yaml
 ├── app/
 │   └── web/                         # Vite + React + TypeScript + TanStack Start UI
+│       ├── AGENTS.md                # Frontend-specific agent guardrails
+│       ├── README.md                # Frontend configuration, proxy, and local run card
+│       ├── package.json
+│       ├── vite.config.ts
+│       └── src/                     # api/, components/, data/, lib/, routes/, test/
 ├── services/
 │   ├── switchboard-room/            # Public gateway, stage orchestrator, OTel flush, & gauge.* stripping
 │   │   ├── README.md
