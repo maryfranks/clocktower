@@ -170,9 +170,11 @@ function Index() {
         setState(r.state);
         setGauges(r.gauges);
         setTarget(r.state.selected_target);
-        setValue(r.state.calibration_values[r.state.selected_target] ?? 50);
         setTraces((prev) => [r.latest_trace, ...prev].slice(0, 5));
         setWarm(new Set(r.state.warm_targets));
+        if (action === "RESET" || action === "CALIBRATE") {
+          setValue(r.state.calibration_values[r.state.selected_target] ?? 50);
+        }
         if (action === "RESET") {
           setFocus("manual");
           setTab("how");

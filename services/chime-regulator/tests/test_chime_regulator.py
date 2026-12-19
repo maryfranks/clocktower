@@ -307,6 +307,38 @@ async def test_probe_hybrid_cold_start_and_trace_propagation(
     assert f"{spans[0].parent.span_id:016x}" == parent_id
 
 
+async def test_probe_applies_cold_start_delay_after_traces_endpoint_warms_process(
+    fake_redis: fakeredis.aioredis.FakeRedis,
+) -> None:
+    cfg = Settings(
+        env="local",
+        redis_url="redis://localhost:6379/0",
+        cold_start_delay_ms=40,
+        warm_baseline_delay_ms=5,
+    )
+    app = create_app(
+        settings=cfg,
+        trace_store=RedisTraceStore(fake_redis, max_traces=5, ttl_seconds=3600),
+        tracer_provider=TracerProvider(),
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        # Resume wakes the container via /internal/traces before any /internal/probe
+        await client.get("/internal/traces/sess-1")
+        probe = await client.post(
+            "/internal/probe",
+            json={"session_id": "sess-1", "stage_id": 1, "is_warm": False},
+        )
+
+    assert probe.status_code == 200
+    body = probe.json()
+    assert body["cold_start"] is True
+    assert body["duration_ms"] >= 40
+
+
 async def test_corrupt_trace_entries_in_redis_are_skipped(
     async_client: httpx.AsyncClient,
     fake_redis: fakeredis.aioredis.FakeRedis,

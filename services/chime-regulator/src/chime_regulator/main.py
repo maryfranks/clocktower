@@ -151,6 +151,8 @@ def create_app(
         body: TraceWaterfall,
         request: Request,
     ) -> TracesResponse:
+        nonlocal boot_warmed
+        boot_warmed = True
         parent_ctx = _extract_parent_context(request)
         try:
             with tracer.start_as_current_span(
@@ -170,6 +172,8 @@ def create_app(
 
     @app.get("/internal/traces/{session_id}", response_model=TracesResponse)
     async def get_traces(session_id: str, request: Request) -> TracesResponse:
+        nonlocal boot_warmed
+        boot_warmed = True
         parent_ctx = _extract_parent_context(request)
         try:
             with tracer.start_as_current_span(

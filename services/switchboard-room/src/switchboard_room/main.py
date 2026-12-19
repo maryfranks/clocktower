@@ -117,7 +117,11 @@ def _update_chime_span_timing(waterfall: TraceWaterfall, chime_index_ms: int) ->
         else span
         for span in waterfall.spans
     ]
-    total_duration_ms = max(span.start_offset_ms + span.duration_ms for span in updated_spans)
+    total_duration_ms = max(
+        span.start_offset_ms + span.duration_ms
+        for span in updated_spans
+        if span.parent_span_id is not None
+    )
     updated_spans = [
         span.model_copy(update={"duration_ms": total_duration_ms})
         if span.parent_span_id is None

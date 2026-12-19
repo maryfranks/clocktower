@@ -321,4 +321,44 @@ describe("Frontend bug-fix regressions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Previous target" }));
     expect(lever.value).toBe("20");
   });
+
+  it("keeps staged lever value on PROBE before calibrating and tracks calibrated wobble per target", async () => {
+    sessionStorage.clear();
+    const base = mockCreateSession();
+    const initial = {
+      ...base,
+      state: {
+        ...base.state,
+        targets: ["chime-regulator", "pendulum-cache"] as SubsystemTarget[],
+        selected_target: "chime-regulator" as SubsystemTarget,
+        calibrated_targets: [] as SubsystemTarget[],
+        calibration_values: {},
+        slider_value: 50,
+      },
+    };
+    mockCreateOrResumeSession.mockResolvedValueOnce(initial);
+    mockExecuteControlAction.mockResolvedValueOnce({
+      session_id: base.session_id,
+      state: {
+        ...initial.state,
+        warm_targets: ["chime-regulator"],
+      },
+      gauges: base.gauges,
+      latest_trace: makeTrace("PROBE", "chime-regulator", "OK"),
+    });
+
+    const IndexComponent = IndexRoute.options.component!;
+    render(<IndexComponent />);
+    await act(async () => {});
+
+    fireEvent.click(screen.getByLabelText("Focus switchboard"));
+    const lever = screen.getByLabelText("Setting lever") as HTMLInputElement;
+    fireEvent.change(lever, { target: { value: "75" } });
+    expect(lever.value).toBe("75");
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "PROBE" }));
+    });
+    expect(lever.value).toBe("75");
+  });
 });

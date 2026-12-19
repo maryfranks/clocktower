@@ -149,6 +149,8 @@ def create_app(
 
     @app.get("/internal/state/{session_id}", response_model=CachedSessionState)
     async def get_state(session_id: str, request: Request) -> CachedSessionState:
+        nonlocal boot_warmed
+        boot_warmed = True
         parent_ctx = _extract_parent_context(request)
         try:
             with tracer.start_as_current_span(
@@ -184,6 +186,8 @@ def create_app(
         body: CachedSessionState,
         request: Request,
     ) -> CachedSessionState:
+        nonlocal boot_warmed
+        boot_warmed = True
         parent_ctx = _extract_parent_context(request)
         try:
             with tracer.start_as_current_span(

@@ -929,3 +929,46 @@ async def test_stage_state_persists_calibration_values_across_action_session_and
         assert reset_state["calibrated_targets"] == []
         assert reset_state["calibration_values"] == {}
         assert reset_state["slider_value"] == 50
+
+
+def test_update_chime_span_timing_shrinks_root_when_indexing_is_faster_than_default() -> None:
+    from datetime import UTC, datetime
+
+    from switchboard_room.main import _update_chime_span_timing
+    from switchboard_room.models import Span, TraceWaterfall
+
+    wf = TraceWaterfall(
+        trace_id="trace-1",
+        timestamp=datetime(2026, 12, 19, 1, 0, 0, tzinfo=UTC),
+        action="PROBE",
+        target="pendulum-cache",
+        total_duration_ms=106,
+        status="OK",
+        spans=[
+            Span(
+                span_id="root",
+                parent_span_id=None,
+                service_name="switchboard-room",
+                operation_name="POST /api/action (PROBE)",
+                start_offset_ms=0,
+                duration_ms=106,
+                status="OK",
+                attributes={},
+            ),
+            Span(
+                span_id="chime",
+                parent_span_id="root",
+                service_name="chime-regulator",
+                operation_name="POST /internal/traces",
+                start_offset_ms=100,
+                duration_ms=6,
+                status="OK",
+                attributes={},
+            ),
+        ],
+    )
+
+    updated = _update_chime_span_timing(wf, 1)
+    assert updated.total_duration_ms == 101
+    assert updated.spans[0].duration_ms == 101
+    assert updated.spans[1].duration_ms == 1
