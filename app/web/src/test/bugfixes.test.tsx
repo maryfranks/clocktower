@@ -88,7 +88,7 @@ describe("Frontend bug-fix regressions", () => {
     expect(screen.queryByText(/^switchboard-room$/i)).not.toBeInTheDocument();
   });
 
-  it("persists warm targets across refresh even when recent_traces is empty or >5 actions occurred", async () => {
+  it("derives warm targets from state.warm_targets without parsing chamber_logs or using sessionStorage", async () => {
     sessionStorage.clear();
     const base = mockCreateSession();
     const stage1Targets: SubsystemTarget[] = [
@@ -101,6 +101,7 @@ describe("Frontend bug-fix regressions", () => {
       state: {
         ...base.state,
         targets: stage1Targets,
+        warm_targets: [] as SubsystemTarget[],
         selected_target: "chime-regulator" as SubsystemTarget,
         chamber_logs: ["STAGE 1 BRIEFING ISSUED."],
       },
@@ -111,7 +112,8 @@ describe("Frontend bug-fix regressions", () => {
         ...initial,
         state: {
           ...initial.state,
-          chamber_logs: ["CHAMBER RESUMED: Stage 1 active. Warmup 1/3."],
+          warm_targets: ["chime-regulator"] as SubsystemTarget[],
+          chamber_logs: ["Arbitrary log wording without any counter."],
         },
         recent_traces: [],
       })
@@ -119,7 +121,8 @@ describe("Frontend bug-fix regressions", () => {
         ...initial,
         state: {
           ...initial.state,
-          chamber_logs: ["CHAMBER RESUMED: Stage 1 active. Warmup 0/3."],
+          warm_targets: [] as SubsystemTarget[],
+          chamber_logs: ["Warmup 3/3 misleading prose."],
         },
         recent_traces: [],
       });
@@ -128,6 +131,7 @@ describe("Frontend bug-fix regressions", () => {
       session_id: base.session_id,
       state: {
         ...initial.state,
+        warm_targets: ["chime-regulator"] as SubsystemTarget[],
         selected_target: "chime-regulator",
       },
       gauges: base.gauges,
@@ -147,15 +151,16 @@ describe("Frontend bug-fix regressions", () => {
     });
     expect(mockExecuteControlAction).toHaveBeenCalledTimes(1);
     expect(screen.getAllByText("WARM")).toHaveLength(1);
+    expect(sessionStorage.getItem(`clocktower.warm.${base.session_id}`)).toBeNull();
     unmount();
 
-    // Resume with empty recent_traces and Warmup 1/3 -> should still show 1 WARM from sessionStorage
+    // Resume with empty sessionStorage and non-matching chamber_logs -> reads state.warm_targets
     const second = render(<IndexComponent />);
     await act(async () => {});
     expect(screen.getAllByText("WARM")).toHaveLength(1);
     second.unmount();
 
-    // Resume with Warmup 0/3 -> should reconcile to 0 WARM
+    // Resume with misleading "Warmup 3/3" prose but empty warm_targets -> shows 0 WARM
     render(<IndexComponent />);
     await act(async () => {});
     expect(screen.getAllByText("COLD")).toHaveLength(3);
@@ -253,5 +258,107 @@ describe("Frontend bug-fix regressions", () => {
       if (prevUrl === undefined) delete process.env["SWITCHBOARD_URL"];
       else process.env["SWITCHBOARD_URL"] = prevUrl;
     }
+  });
+
+  it("uses a 60s timeout and returns 504 on TimeoutError in server.ts", async () => {
+    const timeoutErr = new Error("The operation timed out");
+    timeoutErr.name = "TimeoutError";
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(timeoutErr);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const prevUrl = process.env["SWITCHBOARD_URL"];
+    process.env["SWITCHBOARD_URL"] = "http://switchboard.internal:8000";
+
+    try {
+      const { default: serverHandler } = await import("@/server");
+      const req = new Request("https://tower.example/api/session", { method: "POST" });
+      const res = await serverHandler.fetch(req, {}, {});
+      expect(timeoutSpy).toHaveBeenCalledWith(60_000);
+      expect(res.status).toBe(504);
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(body["error"]).toContain("timed out");
+    } finally {
+      timeoutSpy.mockRestore();
+      fetchSpy.mockRestore();
+      errorSpy.mockRestore();
+      if (prevUrl === undefined) delete process.env["SWITCHBOARD_URL"];
+      else process.env["SWITCHBOARD_URL"] = prevUrl;
+    }
+  });
+
+  it("restores per-target slider values and calibrated state on reload and target switch", async () => {
+    sessionStorage.clear();
+    const base = mockCreateSession();
+    mockCreateOrResumeSession.mockResolvedValueOnce({
+      ...base,
+      state: {
+        ...base.state,
+        targets: ["chime-regulator", "escapement-gear", "pendulum-cache"],
+        selected_target: "chime-regulator",
+        calibrated_targets: ["chime-regulator", "escapement-gear"],
+        calibration_values: {
+          "chime-regulator": 75,
+          "escapement-gear": 20,
+        },
+        slider_value: 75,
+      },
+    });
+
+    const IndexComponent = IndexRoute.options.component!;
+    render(<IndexComponent />);
+    await act(async () => {});
+
+    const lever = screen.getByLabelText("Setting lever") as HTMLInputElement;
+    expect(lever.value).toBe("75");
+
+    fireEvent.click(screen.getByLabelText("Focus switchboard"));
+    fireEvent.click(screen.getByRole("button", { name: "Next target" }));
+    expect(lever.value).toBe("20");
+
+    fireEvent.click(screen.getByRole("button", { name: "Next target" }));
+    expect(lever.value).toBe("50");
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous target" }));
+    expect(lever.value).toBe("20");
+  });
+
+  it("keeps staged lever value on PROBE before calibrating and tracks calibrated wobble per target", async () => {
+    sessionStorage.clear();
+    const base = mockCreateSession();
+    const initial = {
+      ...base,
+      state: {
+        ...base.state,
+        targets: ["chime-regulator", "pendulum-cache"] as SubsystemTarget[],
+        selected_target: "chime-regulator" as SubsystemTarget,
+        calibrated_targets: [] as SubsystemTarget[],
+        calibration_values: {},
+        slider_value: 50,
+      },
+    };
+    mockCreateOrResumeSession.mockResolvedValueOnce(initial);
+    mockExecuteControlAction.mockResolvedValueOnce({
+      session_id: base.session_id,
+      state: {
+        ...initial.state,
+        warm_targets: ["chime-regulator"],
+      },
+      gauges: base.gauges,
+      latest_trace: makeTrace("PROBE", "chime-regulator", "OK"),
+    });
+
+    const IndexComponent = IndexRoute.options.component!;
+    render(<IndexComponent />);
+    await act(async () => {});
+
+    fireEvent.click(screen.getByLabelText("Focus switchboard"));
+    const lever = screen.getByLabelText("Setting lever") as HTMLInputElement;
+    fireEvent.change(lever, { target: { value: "75" } });
+    expect(lever.value).toBe("75");
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "PROBE" }));
+    });
+    expect(lever.value).toBe("75");
   });
 });

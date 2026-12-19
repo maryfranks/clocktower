@@ -130,6 +130,25 @@ paths:
               schema:
                 $ref: "#/components/schemas/TracesResponse"
 
+  /internal/probe:
+    post:
+      tags: [internal-regulator, internal-escapement, internal-cache]
+      operationId: probeInternalService
+      summary: Probe a downstream service with hybrid real process cold-start and per-session fallback latency
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InternalProbeRequest"
+      responses:
+        "200":
+          description: Probe timing result and span diagnostics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InternalProbeResponse"
+
   /internal/tick:
     post:
       tags: [internal-escapement]
@@ -381,6 +400,27 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/SubsystemTarget"
+        warm_targets:
+          type: array
+          default: []
+          description: Subsystem targets currently marked warm in session state
+          items:
+            $ref: "#/components/schemas/SubsystemTarget"
+        calibrated_targets:
+          type: array
+          default: []
+          description: Subsystem targets calibrated in the active stage
+          items:
+            $ref: "#/components/schemas/SubsystemTarget"
+        calibration_values:
+          type: object
+          default: {}
+          description: Saved calibration notch values (0-100, step 5) keyed by SubsystemTarget
+          additionalProperties:
+            type: integer
+            minimum: 0
+            maximum: 100
+            multipleOf: 5
         selected_target:
           $ref: "#/components/schemas/SubsystemTarget"
         slider_value:
@@ -499,6 +539,33 @@ components:
             type: integer
         stage_completed:
           type: boolean
+
+    InternalProbeRequest:
+      type: object
+      required: [session_id, stage_id, is_warm]
+      properties:
+        session_id:
+          type: string
+        stage_id:
+          type: integer
+        is_warm:
+          type: boolean
+
+    InternalProbeResponse:
+      type: object
+      required: [duration_ms, cold_start, status, message, span]
+      properties:
+        duration_ms:
+          type: integer
+        cold_start:
+          type: boolean
+        status:
+          type: string
+          enum: [OK, ERROR]
+        message:
+          type: string
+        span:
+          $ref: "#/components/schemas/Span"
 
     InternalTickRequest:
       type: object

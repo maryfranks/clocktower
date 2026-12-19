@@ -77,6 +77,9 @@ class StageState(BaseModel):
     stage_id: int = Field(ge=1, le=5)
     stage_completed: bool
     targets: list[SubsystemTarget]
+    warm_targets: list[SubsystemTarget] = Field(default_factory=list)
+    calibrated_targets: list[SubsystemTarget] = Field(default_factory=list)
+    calibration_values: dict[str, int] = Field(default_factory=dict)
     selected_target: SubsystemTarget
     slider_value: int = Field(ge=0, le=100, multiple_of=5)
     chamber_logs: list[str]
@@ -134,6 +137,24 @@ class CachedSessionState(BaseModel):
     calibrated_targets: list[SubsystemTarget]
     calibration_values: dict[str, int] = Field(default_factory=dict)
     stage_completed: bool
+
+
+class InternalProbeRequest(BaseModel):
+    """Internal probe request matching openapi.yaml#/components/schemas/InternalProbeRequest."""
+
+    session_id: str
+    stage_id: int = Field(ge=1, le=5)
+    is_warm: bool
+
+
+class InternalProbeResponse(BaseModel):
+    """Internal probe response matching openapi.yaml#/components/schemas/InternalProbeResponse."""
+
+    duration_ms: int = Field(ge=0)
+    cold_start: bool
+    status: SpanStatus
+    message: str
+    span: Span
 
 
 class InternalTickRequest(BaseModel):

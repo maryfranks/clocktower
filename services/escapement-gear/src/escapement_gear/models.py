@@ -30,6 +30,24 @@ class Span(BaseModel):
     attributes: dict[str, SpanAttributeValue]
 
 
+class InternalProbeRequest(BaseModel):
+    """Internal probe payload matching openapi.yaml#/components/schemas/InternalProbeRequest."""
+
+    session_id: str
+    stage_id: int
+    is_warm: bool
+
+
+class InternalProbeResponse(BaseModel):
+    """Internal probe response matching openapi.yaml#/components/schemas/InternalProbeResponse."""
+
+    duration_ms: int = Field(ge=0)
+    cold_start: bool
+    status: SpanStatus
+    message: str
+    span: Span
+
+
 class InternalTickRequest(BaseModel):
     """Internal tick payload matching openapi.yaml#/components/schemas/InternalTickRequest."""
 

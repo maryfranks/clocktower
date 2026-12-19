@@ -11,12 +11,18 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from switchboard_room.client import MockEscapementGearClient, MockPendulumCacheClient
+from switchboard_room.client import (
+    MockChimeRegulatorClient,
+    MockEscapementGearClient,
+    MockPendulumCacheClient,
+)
 from switchboard_room.config import Settings
 from switchboard_room.main import create_app
 from switchboard_room.models import (
     ActionResponse,
     CachedSessionState,
+    InternalProbeRequest,
+    InternalProbeResponse,
     InternalTickRequest,
     InternalTickResponse,
     SessionRequest,
@@ -456,6 +462,9 @@ async def test_session_request_and_response_conform_strictly_to_openapi_schema(
         "stage_id",
         "stage_completed",
         "targets",
+        "warm_targets",
+        "calibrated_targets",
+        "calibration_values",
         "selected_target",
         "slider_value",
         "chamber_logs",
@@ -521,6 +530,9 @@ async def test_pendulum_cache_errors_map_to_502_and_504(
         async def set_state(self, session_id: str, state: CachedSessionState) -> CachedSessionState:
             raise exc_factory()
 
+        async def probe(self, request: InternalProbeRequest) -> InternalProbeResponse:
+            raise exc_factory()
+
     app = create_app(
         settings=Settings(
             env="local",
@@ -551,6 +563,9 @@ async def test_escapement_gear_errors_map_to_502_and_504(
 ) -> None:
     class FailingEscapementClient:
         async def tick(self, request: object) -> object:
+            raise exc_factory()
+
+        async def probe(self, request: object) -> object:
             raise exc_factory()
 
     cache = MockPendulumCacheClient()
@@ -584,7 +599,7 @@ async def test_escapement_gear_errors_map_to_502_and_504(
                 "session_id": "sess-esc",
                 "stage_id": 1,
                 "action": "PROBE",
-                "target": "chime-regulator",
+                "target": "escapement-gear",
                 "value": 50,
             },
         )
@@ -705,3 +720,255 @@ async def test_action_waterfall_records_measured_pendulum_cache_duration() -> No
     spans = action_resp.json()["latest_trace"]["spans"]
     cache_span = next(s for s in spans if s["service_name"] == "pendulum-cache")
     assert cache_span["duration_ms"] >= 40
+
+
+async def test_stage1_probe_routes_directly_to_target_service() -> None:
+    calls: list[str] = []
+
+    class TrackingCacheClient(MockPendulumCacheClient):
+        async def probe(self, request: InternalProbeRequest) -> InternalProbeResponse:
+            calls.append("pendulum-cache.probe")
+            return await super().probe(request)
+
+    class TrackingEscapementClient(MockEscapementGearClient):
+        async def tick(self, request: InternalTickRequest) -> InternalTickResponse:
+            calls.append("escapement-gear.tick")
+            return await super().tick(request)
+
+        async def probe(self, request: InternalProbeRequest) -> InternalProbeResponse:
+            calls.append("escapement-gear.probe")
+            return await super().probe(request)
+
+    class TrackingChimeClient(MockChimeRegulatorClient):
+        async def probe(self, request: InternalProbeRequest) -> InternalProbeResponse:
+            calls.append("chime-regulator.probe")
+            return await super().probe(request)
+
+    app = create_app(
+        settings=Settings(
+            env="local",
+            chime_regulator_mode="mock",
+            escapement_gear_mode="mock",
+            pendulum_cache_mode="mock",
+        ),
+        cache_client=TrackingCacheClient(),
+        escapement_client=TrackingEscapementClient(),
+        chime_client=TrackingChimeClient(),
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        sess_resp = await client.post("/api/session", json={})
+        session_id = sess_resp.json()["session_id"]
+
+        for target in ("pendulum-cache", "escapement-gear", "chime-regulator"):
+            resp = await client.post(
+                "/api/action",
+                json={
+                    "session_id": session_id,
+                    "stage_id": 1,
+                    "action": "PROBE",
+                    "target": target,
+                    "value": 50,
+                },
+            )
+            assert resp.status_code == 200
+            spans = resp.json()["latest_trace"]["spans"]
+            assert any(s["operation_name"] == f"probe.{target}" for s in spans)
+            for span in spans:
+                assert not any(k.startswith("gauge.") for k in span["attributes"])
+            if target == "chime-regulator":
+                probe_span = next(
+                    s for s in spans if s["operation_name"] == "probe.chime-regulator"
+                )
+                index_span = next(
+                    s for s in spans if s["operation_name"] == "POST /internal/traces"
+                )
+                assert probe_span["duration_ms"] == 780
+                assert index_span["duration_ms"] < probe_span["duration_ms"]
+
+    assert calls == [
+        "pendulum-cache.probe",
+        "escapement-gear.probe",
+        "chime-regulator.probe",
+    ]
+
+
+async def test_stage_state_exposes_warm_targets_across_session_probe_and_reset() -> None:
+    app = create_app(
+        settings=Settings(
+            env="local",
+            chime_regulator_mode="mock",
+            escapement_gear_mode="mock",
+            pendulum_cache_mode="mock",
+        ),
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        created = await client.post("/api/session", json={})
+        assert created.status_code == 200
+        session_id = created.json()["session_id"]
+        assert created.json()["state"]["warm_targets"] == []
+
+        probed = await client.post(
+            "/api/action",
+            json={
+                "session_id": session_id,
+                "stage_id": 1,
+                "action": "PROBE",
+                "target": "pendulum-cache",
+                "value": 50,
+            },
+        )
+        assert probed.status_code == 200
+        assert probed.json()["state"]["warm_targets"] == ["pendulum-cache"]
+
+        resumed = await client.post("/api/session", json={"session_id": session_id})
+        assert resumed.status_code == 200
+        assert resumed.json()["state"]["warm_targets"] == ["pendulum-cache"]
+
+        reset = await client.post(
+            "/api/action",
+            json={
+                "session_id": session_id,
+                "stage_id": 1,
+                "action": "RESET",
+                "target": "pendulum-cache",
+                "value": 50,
+            },
+        )
+        assert reset.status_code == 200
+        assert reset.json()["state"]["warm_targets"] == []
+
+
+async def test_stage_state_persists_calibration_values_across_action_session_and_reset() -> None:
+    app = create_app(
+        settings=Settings(
+            env="local",
+            chime_regulator_mode="mock",
+            escapement_gear_mode="mock",
+            pendulum_cache_mode="mock",
+        ),
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        created = await client.post("/api/session", json={})
+        assert created.status_code == 200
+        session_id = created.json()["session_id"]
+        init_state = created.json()["state"]
+        assert init_state["calibrated_targets"] == []
+        assert init_state["calibration_values"] == {}
+        assert init_state["slider_value"] == 50
+
+        cal_chime = await client.post(
+            "/api/action",
+            json={
+                "session_id": session_id,
+                "stage_id": 1,
+                "action": "CALIBRATE",
+                "target": "chime-regulator",
+                "value": 75,
+            },
+        )
+        assert cal_chime.status_code == 200
+        chime_state = cal_chime.json()["state"]
+        assert chime_state["calibrated_targets"] == ["chime-regulator"]
+        assert chime_state["calibration_values"] == {"chime-regulator": 75}
+        assert chime_state["slider_value"] == 75
+
+        cal_esc = await client.post(
+            "/api/action",
+            json={
+                "session_id": session_id,
+                "stage_id": 1,
+                "action": "CALIBRATE",
+                "target": "escapement-gear",
+                "value": 20,
+            },
+        )
+        assert cal_esc.status_code == 200
+        esc_state = cal_esc.json()["state"]
+        assert esc_state["calibrated_targets"] == ["chime-regulator", "escapement-gear"]
+        assert esc_state["calibration_values"] == {
+            "chime-regulator": 75,
+            "escapement-gear": 20,
+        }
+        assert esc_state["slider_value"] == 20
+
+        reloaded = await client.post("/api/session", json={"session_id": session_id})
+        assert reloaded.status_code == 200
+        reloaded_state = reloaded.json()["state"]
+        assert reloaded_state["selected_target"] == "chime-regulator"
+        assert reloaded_state["calibrated_targets"] == ["chime-regulator", "escapement-gear"]
+        assert reloaded_state["calibration_values"] == {
+            "chime-regulator": 75,
+            "escapement-gear": 20,
+        }
+        assert reloaded_state["slider_value"] == 75
+
+        reset = await client.post(
+            "/api/action",
+            json={
+                "session_id": session_id,
+                "stage_id": 1,
+                "action": "RESET",
+                "target": "chime-regulator",
+                "value": 75,
+            },
+        )
+        assert reset.status_code == 200
+        reset_state = reset.json()["state"]
+        assert reset_state["calibrated_targets"] == []
+        assert reset_state["calibration_values"] == {}
+        assert reset_state["slider_value"] == 50
+
+
+def test_update_chime_span_timing_shrinks_root_when_indexing_is_faster_than_default() -> None:
+    from datetime import UTC, datetime
+
+    from switchboard_room.main import _update_chime_span_timing
+    from switchboard_room.models import Span, TraceWaterfall
+
+    wf = TraceWaterfall(
+        trace_id="trace-1",
+        timestamp=datetime(2026, 12, 19, 1, 0, 0, tzinfo=UTC),
+        action="PROBE",
+        target="pendulum-cache",
+        total_duration_ms=106,
+        status="OK",
+        spans=[
+            Span(
+                span_id="root",
+                parent_span_id=None,
+                service_name="switchboard-room",
+                operation_name="POST /api/action (PROBE)",
+                start_offset_ms=0,
+                duration_ms=106,
+                status="OK",
+                attributes={},
+            ),
+            Span(
+                span_id="chime",
+                parent_span_id="root",
+                service_name="chime-regulator",
+                operation_name="POST /internal/traces",
+                start_offset_ms=100,
+                duration_ms=6,
+                status="OK",
+                attributes={},
+            ),
+        ],
+    )
+
+    updated = _update_chime_span_timing(wf, 1)
+    assert updated.total_duration_ms == 101
+    assert updated.spans[0].duration_ms == 101
+    assert updated.spans[1].duration_ms == 1

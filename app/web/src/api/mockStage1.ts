@@ -43,7 +43,6 @@ const MANUAL: FieldManualContent = {
 
 interface MockSession extends CachedSessionState {
   selected_target: SubsystemTarget;
-  slider_value: number;
   logs: string[];
   traces: TraceWaterfall[];
   gauges: GaugeReadings;
@@ -64,7 +63,6 @@ function fresh(session_id: string): MockSession {
     calibration_values: {},
     stage_completed: false,
     selected_target: SUBSYSTEM_TARGETS[0]!,
-    slider_value: 50,
     logs: ["TOWER DORMANT. ALL GEARS AT REST.", "AWAITING SIGNAL."],
     traces: [],
     gauges: { mains_tension: 20, resonance_drag: 10, reserve_pressure: 5 },
@@ -76,8 +74,11 @@ function toState(s: MockSession): StageState {
     stage_id: s.stage_id,
     stage_completed: s.stage_completed,
     targets: [...SUBSYSTEM_TARGETS],
+    warm_targets: [...s.warm_targets],
+    calibrated_targets: [...s.calibrated_targets],
+    calibration_values: { ...s.calibration_values },
     selected_target: s.selected_target,
-    slider_value: s.slider_value,
+    slider_value: s.calibration_values?.[s.selected_target] ?? 50,
     chamber_logs: s.logs.slice(-12),
     manual: s.stage_id === 1 ? MANUAL : { ...MANUAL, stage_title: `Stage ${s.stage_id}` },
   };
@@ -221,7 +222,6 @@ export function mockAction(req: ActionRequest): ActionResponse {
   const s = sessions.get(req.session_id);
   if (!s) throw new Error("404 Session not found");
   s.selected_target = req.target;
-  s.slider_value = req.value;
   const t = req.target.toUpperCase();
   let inner: Parameters<typeof buildTrace>[1];
 
@@ -230,7 +230,6 @@ export function mockAction(req: ActionRequest): ActionResponse {
     r.stage_id = s.stage_id;
     Object.assign(s, r);
     s.selected_target = req.target;
-    s.slider_value = req.value;
     s.logs.push("RESET. GEARS RETURNED TO REST. TRACE TAPE CLEARED.");
     inner = { duration: 3, cold: false, status: "OK", message: "state cleared" };
     settleGauges(s);

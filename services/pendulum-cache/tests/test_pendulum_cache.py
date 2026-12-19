@@ -8,7 +8,7 @@ import fakeredis.aioredis
 import httpx
 import pytest
 from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from pendulum_cache.config import Settings
@@ -149,6 +149,136 @@ async def test_traceparent_context_propagation(
     assert f"{ctx.trace_id:032x}" == trace_id
     assert spans[0].parent is not None
     assert f"{spans[0].parent.span_id:016x}" == parent_span_id
+
+
+async def test_custom_traceparent_header_overrides_rewritten_traceparent(
+    async_client: httpx.AsyncClient,
+    span_exporter: InMemorySpanExporter,
+) -> None:
+    trace_id = "0af7651916cd43dd8448eb211c80319c"
+    original_parent = "1111111111111111"
+    rewritten_parent = "2222222222222222"
+
+    async with async_client as client:
+        resp = await client.post(
+            "/internal/state/sess-trace-override",
+            json={
+                "session_id": "sess-trace-override",
+                "stage_id": 1,
+                "warm_targets": [],
+                "calibrated_targets": [],
+                "calibration_values": {},
+                "stage_completed": False,
+            },
+            headers={
+                "traceparent": f"00-{trace_id}-{rewritten_parent}-01",
+                "x-clocktower-traceparent": f"00-{trace_id}-{original_parent}-01",
+            },
+        )
+
+    assert resp.status_code == 200
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert spans[0].parent is not None
+    assert f"{spans[0].parent.span_id:016x}" == original_parent
+
+
+async def test_probe_hybrid_cold_start_and_trace_propagation(
+    fake_redis: fakeredis.aioredis.FakeRedis,
+    span_exporter: InMemorySpanExporter,
+) -> None:
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(span_exporter))
+    cfg = Settings(
+        env="local",
+        redis_url="redis://localhost:6379/0",
+        session_ttl_seconds=3600,
+        cold_start_delay_ms=40,
+        warm_baseline_delay_ms=5,
+    )
+    app = create_app(
+        settings=cfg,
+        state_store=RedisSessionStateStore(fake_redis, ttl_seconds=3600),
+        tracer_provider=provider,
+    )
+    trace_id = "0af7651916cd43dd8448eb211c80319c"
+    parent_id = "3333333333333333"
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        first = await client.post(
+            "/internal/probe",
+            json={"session_id": "s1", "stage_id": 1, "is_warm": True},
+            headers={
+                "traceparent": f"00-{trace_id}-4444444444444444-01",
+                "x-clocktower-traceparent": f"00-{trace_id}-{parent_id}-01",
+            },
+        )
+        second = await client.post(
+            "/internal/probe",
+            json={"session_id": "s2", "stage_id": 1, "is_warm": False},
+        )
+        third = await client.post(
+            "/internal/probe",
+            json={"session_id": "s2", "stage_id": 1, "is_warm": True},
+        )
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert third.status_code == 200
+
+    first_body = first.json()
+    second_body = second.json()
+    third_body = third.json()
+
+    assert first_body["cold_start"] is True
+    assert first_body["duration_ms"] < 40
+    assert second_body["cold_start"] is True
+    assert second_body["duration_ms"] >= 40
+    assert third_body["cold_start"] is False
+    assert third_body["duration_ms"] < 40
+    assert first_body["span"]["operation_name"] == "probe.pendulum-cache"
+    assert first_body["span"]["attributes"]["container.cold_start"] is True
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 3
+    assert spans[0].parent is not None
+    assert f"{spans[0].parent.span_id:016x}" == parent_id
+
+
+async def test_probe_applies_cold_start_delay_after_state_endpoint_warms_process(
+    fake_redis: fakeredis.aioredis.FakeRedis,
+) -> None:
+    cfg = Settings(
+        env="local",
+        redis_url="redis://localhost:6379/0",
+        session_ttl_seconds=3600,
+        cold_start_delay_ms=40,
+        warm_baseline_delay_ms=5,
+    )
+    app = create_app(
+        settings=cfg,
+        state_store=RedisSessionStateStore(fake_redis, ttl_seconds=3600),
+        tracer_provider=TracerProvider(),
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        # Session init wakes the container via /internal/state before any /internal/probe
+        await client.get("/internal/state/sess-none")
+        probe = await client.post(
+            "/internal/probe",
+            json={"session_id": "sess-1", "stage_id": 1, "is_warm": False},
+        )
+
+    assert probe.status_code == 200
+    body = probe.json()
+    assert body["cold_start"] is True
+    assert body["duration_ms"] >= 40
 
 
 async def test_stage_advancement_overwrite_clears_stage_scoped_fields(

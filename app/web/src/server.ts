@@ -88,16 +88,17 @@ export default {
             method: request.method,
             headers,
             body: body && body.byteLength > 0 ? body : null,
-            signal: AbortSignal.timeout(20_000),
+            signal: AbortSignal.timeout(60_000),
           });
         } catch (proxyError) {
           console.error(`Proxy fetch failed for ${targetUrl}:`, proxyError);
+          const isTimeout = proxyError instanceof Error && proxyError.name === "TimeoutError";
           return new Response(
             JSON.stringify({
               error: proxyError instanceof Error ? proxyError.message : String(proxyError),
             }),
             {
-              status: 502,
+              status: isTimeout ? 504 : 502,
               headers: { "content-type": "application/json" },
             },
           );

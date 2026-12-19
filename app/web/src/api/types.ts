@@ -51,6 +51,9 @@ export interface StageState {
   stage_id: number;
   stage_completed: boolean;
   targets: SubsystemTarget[];
+  warm_targets: SubsystemTarget[];
+  calibrated_targets: SubsystemTarget[];
+  calibration_values: Partial<Record<SubsystemTarget, number>>;
   selected_target: SubsystemTarget;
   slider_value: number;
   chamber_logs: string[];
