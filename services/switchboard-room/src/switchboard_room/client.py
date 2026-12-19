@@ -12,6 +12,8 @@ from opentelemetry import propagate
 from switchboard_room.auth import AuthHeaderProvider
 from switchboard_room.models import (
     CachedSessionState,
+    InternalProbeRequest,
+    InternalProbeResponse,
     InternalTickRequest,
     InternalTickResponse,
     Span,
@@ -24,7 +26,7 @@ CLOCKTOWER_TRACEPARENT_HEADER = "x-clocktower-traceparent"
 
 
 class PendulumCacheClient(Protocol):
-    """Client boundary for pendulum-cache (/internal/state/{session_id})."""
+    """Client boundary for pendulum-cache (/internal/state/{session_id}, /internal/probe)."""
 
     async def get_state(self, session_id: str) -> CachedSessionState | None:
         """Fetch cached session state, returning None if not found."""
@@ -34,17 +36,25 @@ class PendulumCacheClient(Protocol):
         """Persist updated session state."""
         ...
 
+    async def probe(self, request: InternalProbeRequest) -> InternalProbeResponse:
+        """Probe pendulum-cache directly with hybrid cold-start timing."""
+        ...
+
 
 class EscapementGearClient(Protocol):
-    """Client boundary for escapement-gear (/internal/tick)."""
+    """Client boundary for escapement-gear (/internal/tick, /internal/probe)."""
 
     async def tick(self, request: InternalTickRequest) -> InternalTickResponse:
         """Simulate mechanical escapement timing and return span diagnostics."""
         ...
 
+    async def probe(self, request: InternalProbeRequest) -> InternalProbeResponse:
+        """Probe escapement-gear directly with hybrid cold-start timing."""
+        ...
+
 
 class ChimeRegulatorClient(Protocol):
-    """Client boundary for chime-regulator (/internal/traces/{session_id})."""
+    """Client boundary for chime-regulator (/internal/traces/{session_id}, /internal/probe)."""
 
     async def record_trace(self, session_id: str, waterfall: TraceWaterfall) -> TracesResponse:
         """Append a trace waterfall snapshot via POST /internal/traces/{session_id}."""
@@ -52,6 +62,10 @@ class ChimeRegulatorClient(Protocol):
 
     async def get_traces(self, session_id: str) -> TracesResponse:
         """Fetch up to the 5 most recent trace waterfalls from GET /internal/traces/{id}."""
+        ...
+
+    async def probe(self, request: InternalProbeRequest) -> InternalProbeResponse:
+        """Probe chime-regulator directly with hybrid cold-start timing."""
         ...
 
 
@@ -133,12 +147,23 @@ class HttpPendulumCacheClient(_BaseHttpClient):
         response.raise_for_status()
         return CachedSessionState.model_validate(response.json())
 
+    async def probe(self, request: InternalProbeRequest) -> InternalProbeResponse:
+        """Invoke POST /internal/probe on pendulum-cache."""
+        response = await self._request(
+            "POST",
+            "/internal/probe",
+            json=request.model_dump(mode="json"),
+        )
+        response.raise_for_status()
+        return InternalProbeResponse.model_validate(response.json())
+
 
 class MockPendulumCacheClient:
-    """In-memory mock of pendulum-cache (/internal/state/{session_id})."""
+    """In-memory mock of pendulum-cache (/internal/state/{session_id}, /internal/probe)."""
 
     def __init__(self) -> None:
         self._states: dict[str, CachedSessionState] = {}
+        self._boot_warmed = False
 
     async def get_state(self, session_id: str) -> CachedSessionState | None:
         state = self._states.get(session_id)
@@ -148,6 +173,29 @@ class MockPendulumCacheClient:
         stored = state.model_copy(deep=True)
         self._states[session_id] = stored
         return stored.model_copy(deep=True)
+
+    async def probe(self, request: InternalProbeRequest) -> InternalProbeResponse:
+        is_process_cold = not self._boot_warmed
+        self._boot_warmed = True
+        cold_start = is_process_cold or not request.is_warm
+        duration_ms = 780 if cold_start else 35
+        state_label = "cold-start" if cold_start else "warm"
+        return InternalProbeResponse(
+            duration_ms=duration_ms,
+            cold_start=cold_start,
+            status="OK",
+            message=f"PROBE pendulum-cache: {state_label} response recorded.",
+            span=Span(
+                span_id=uuid4().hex[:16],
+                parent_span_id=None,
+                service_name="pendulum-cache",
+                operation_name="probe.pendulum-cache",
+                start_offset_ms=0,
+                duration_ms=duration_ms,
+                status="OK",
+                attributes={"container.cold_start": cold_start, "target.warm": True},
+            ),
+        )
 
 
 class HttpEscapementGearClient(_BaseHttpClient):
@@ -163,9 +211,45 @@ class HttpEscapementGearClient(_BaseHttpClient):
         response.raise_for_status()
         return InternalTickResponse.model_validate(response.json())
 
+    async def probe(self, request: InternalProbeRequest) -> InternalProbeResponse:
+        """Invoke POST /internal/probe on escapement-gear."""
+        response = await self._request(
+            "POST",
+            "/internal/probe",
+            json=request.model_dump(mode="json"),
+        )
+        response.raise_for_status()
+        return InternalProbeResponse.model_validate(response.json())
+
 
 class MockEscapementGearClient:
-    """In-memory mock of escapement-gear (/internal/tick) for Stage 1."""
+    """In-memory mock of escapement-gear (/internal/tick, /internal/probe) for Stage 1."""
+
+    def __init__(self) -> None:
+        self._boot_warmed = False
+
+    async def probe(self, request: InternalProbeRequest) -> InternalProbeResponse:
+        is_process_cold = not self._boot_warmed
+        self._boot_warmed = True
+        cold_start = is_process_cold or not request.is_warm
+        duration_ms = 780 if cold_start else 35
+        state_label = "cold-start" if cold_start else "warm"
+        return InternalProbeResponse(
+            duration_ms=duration_ms,
+            cold_start=cold_start,
+            status="OK",
+            message=f"PROBE escapement-gear: {state_label} response recorded.",
+            span=Span(
+                span_id=uuid4().hex[:16],
+                parent_span_id=None,
+                service_name="escapement-gear",
+                operation_name="probe.escapement-gear",
+                start_offset_ms=0,
+                duration_ms=duration_ms,
+                status="OK",
+                attributes={"container.cold_start": cold_start, "target.warm": True},
+            ),
+        )
 
     async def tick(self, request: InternalTickRequest) -> InternalTickResponse:
         """Return deterministic Stage 1 timing, cold-start flag, and child span."""
@@ -231,13 +315,47 @@ class HttpChimeRegulatorClient(_BaseHttpClient):
         response.raise_for_status()
         return TracesResponse.model_validate(response.json())
 
+    async def probe(self, request: InternalProbeRequest) -> InternalProbeResponse:
+        """Invoke POST /internal/probe on chime-regulator."""
+        response = await self._request(
+            "POST",
+            "/internal/probe",
+            json=request.model_dump(mode="json"),
+        )
+        response.raise_for_status()
+        return InternalProbeResponse.model_validate(response.json())
+
 
 class MockChimeRegulatorClient:
-    """In-memory ring buffer mock of chime-regulator (/internal/traces/{session_id})."""
+    """In-memory ring buffer mock of chime-regulator (/internal/traces/{id}, /internal/probe)."""
 
     def __init__(self, max_traces: int = 5) -> None:
         self._max_traces = max_traces
         self._traces: dict[str, list[TraceWaterfall]] = {}
+        self._boot_warmed = False
+
+    async def probe(self, request: InternalProbeRequest) -> InternalProbeResponse:
+        is_process_cold = not self._boot_warmed
+        self._boot_warmed = True
+        cold_start = is_process_cold or not request.is_warm
+        duration_ms = 780 if cold_start else 35
+        state_label = "cold-start" if cold_start else "warm"
+        return InternalProbeResponse(
+            duration_ms=duration_ms,
+            cold_start=cold_start,
+            status="OK",
+            message=f"PROBE chime-regulator: {state_label} response recorded.",
+            span=Span(
+                span_id=uuid4().hex[:16],
+                parent_span_id=None,
+                service_name="chime-regulator",
+                operation_name="probe.chime-regulator",
+                start_offset_ms=0,
+                duration_ms=duration_ms,
+                status="OK",
+                attributes={"container.cold_start": cold_start, "target.warm": True},
+            ),
+        )
 
     async def record_trace(self, session_id: str, waterfall: TraceWaterfall) -> TracesResponse:
         existing = self._traces.get(session_id, [])

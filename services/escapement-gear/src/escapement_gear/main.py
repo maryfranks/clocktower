@@ -11,7 +11,13 @@ from opentelemetry.context import Context
 from opentelemetry.sdk.trace import TracerProvider
 
 from escapement_gear.config import Settings, load_settings
-from escapement_gear.models import InternalTickRequest, InternalTickResponse, Span
+from escapement_gear.models import (
+    InternalProbeRequest,
+    InternalProbeResponse,
+    InternalTickRequest,
+    InternalTickResponse,
+    Span,
+)
 from escapement_gear.telemetry import create_tracer_provider, flush_tracer_provider
 from escapement_gear.timing import EscapementTimingEngine
 
@@ -49,6 +55,49 @@ def create_app(
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.post("/internal/probe", response_model=InternalProbeResponse)
+    async def internal_probe(
+        request: Request,
+        body: InternalProbeRequest,
+    ) -> InternalProbeResponse:
+        parent_ctx = _extract_parent_context(request)
+        try:
+            with tracer.start_as_current_span(
+                "escapement_gear.probe",
+                context=parent_ctx,
+            ) as otel_span:
+                duration_ms, cold_start, status, message = await engine.probe(body)
+                otel_span.set_attribute("container.cold_start", cold_start)
+                otel_span.set_attribute("session.id", body.session_id)
+                otel_span.set_attribute("stage.id", body.stage_id)
+                otel_span.set_attribute("target.warm", True)
+                otel_span.set_attribute("probe.duration_ms", duration_ms)
+
+                span_ctx = otel_span.get_span_context()
+                span_id = f"{span_ctx.span_id:016x}" if span_ctx.span_id != 0 else uuid4().hex[:16]
+                span = Span(
+                    span_id=span_id,
+                    parent_span_id=None,
+                    service_name="escapement-gear",
+                    operation_name="probe.escapement-gear",
+                    start_offset_ms=0,
+                    duration_ms=duration_ms,
+                    status=status,
+                    attributes={
+                        "container.cold_start": cold_start,
+                        "target.warm": True,
+                    },
+                )
+                return InternalProbeResponse(
+                    duration_ms=duration_ms,
+                    cold_start=cold_start,
+                    status=status,
+                    message=message,
+                    span=span,
+                )
+        finally:
+            await asyncio.to_thread(flush_tracer_provider, provider)
 
     @app.post("/internal/tick", response_model=InternalTickResponse)
     async def internal_tick(request: Request, body: InternalTickRequest) -> InternalTickResponse:

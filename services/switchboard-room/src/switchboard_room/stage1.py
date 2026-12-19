@@ -218,14 +218,28 @@ def assemble_waterfall(
     tick_resp: InternalTickResponse,
     cache_lookup_ms: int = 8,
     chime_index_ms: int = 6,
+    cache_start_offset_ms: int = 2,
+    tick_start_offset_ms: int | None = None,
+    chime_start_offset_ms: int | None = None,
 ) -> TraceWaterfall:
     """Assemble a TraceWaterfall with switchboard-room root and downstream child spans."""
     root_id = uuid4().hex[:16]
     cache_span_id = uuid4().hex[:16]
     chime_span_id = uuid4().hex[:16]
-    tick_start_ms = cache_lookup_ms + 4
-    chime_start_ms = tick_start_ms + tick_resp.duration_ms + 2
-    total_duration_ms = chime_start_ms + chime_index_ms + 2
+    tick_start_ms = (
+        tick_start_offset_ms
+        if tick_start_offset_ms is not None
+        else cache_start_offset_ms + cache_lookup_ms + 2
+    )
+    chime_start_ms = (
+        chime_start_offset_ms
+        if chime_start_offset_ms is not None
+        else tick_start_ms + tick_resp.duration_ms + 2
+    )
+    total_duration_ms = max(
+        tick_start_ms + tick_resp.duration_ms,
+        chime_start_ms + chime_index_ms,
+    )
 
     root_span = Span(
         span_id=root_id,
@@ -250,7 +264,7 @@ def assemble_waterfall(
         parent_span_id=root_id,
         service_name="pendulum-cache",
         operation_name="GET /internal/state",
-        start_offset_ms=2,
+        start_offset_ms=cache_start_offset_ms,
         duration_ms=cache_lookup_ms,
         status="OK",
         attributes={"cache.hit": True},

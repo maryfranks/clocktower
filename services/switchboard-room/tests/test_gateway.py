@@ -11,12 +11,18 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from switchboard_room.client import MockEscapementGearClient, MockPendulumCacheClient
+from switchboard_room.client import (
+    MockChimeRegulatorClient,
+    MockEscapementGearClient,
+    MockPendulumCacheClient,
+)
 from switchboard_room.config import Settings
 from switchboard_room.main import create_app
 from switchboard_room.models import (
     ActionResponse,
     CachedSessionState,
+    InternalProbeRequest,
+    InternalProbeResponse,
     InternalTickRequest,
     InternalTickResponse,
     SessionRequest,
@@ -521,6 +527,9 @@ async def test_pendulum_cache_errors_map_to_502_and_504(
         async def set_state(self, session_id: str, state: CachedSessionState) -> CachedSessionState:
             raise exc_factory()
 
+        async def probe(self, request: InternalProbeRequest) -> InternalProbeResponse:
+            raise exc_factory()
+
     app = create_app(
         settings=Settings(
             env="local",
@@ -551,6 +560,9 @@ async def test_escapement_gear_errors_map_to_502_and_504(
 ) -> None:
     class FailingEscapementClient:
         async def tick(self, request: object) -> object:
+            raise exc_factory()
+
+        async def probe(self, request: object) -> object:
             raise exc_factory()
 
     cache = MockPendulumCacheClient()
@@ -584,7 +596,7 @@ async def test_escapement_gear_errors_map_to_502_and_504(
                 "session_id": "sess-esc",
                 "stage_id": 1,
                 "action": "PROBE",
-                "target": "chime-regulator",
+                "target": "escapement-gear",
                 "value": 50,
             },
         )
@@ -705,3 +717,77 @@ async def test_action_waterfall_records_measured_pendulum_cache_duration() -> No
     spans = action_resp.json()["latest_trace"]["spans"]
     cache_span = next(s for s in spans if s["service_name"] == "pendulum-cache")
     assert cache_span["duration_ms"] >= 40
+
+
+async def test_stage1_probe_routes_directly_to_target_service() -> None:
+    calls: list[str] = []
+
+    class TrackingCacheClient(MockPendulumCacheClient):
+        async def probe(self, request: InternalProbeRequest) -> InternalProbeResponse:
+            calls.append("pendulum-cache.probe")
+            return await super().probe(request)
+
+    class TrackingEscapementClient(MockEscapementGearClient):
+        async def tick(self, request: InternalTickRequest) -> InternalTickResponse:
+            calls.append("escapement-gear.tick")
+            return await super().tick(request)
+
+        async def probe(self, request: InternalProbeRequest) -> InternalProbeResponse:
+            calls.append("escapement-gear.probe")
+            return await super().probe(request)
+
+    class TrackingChimeClient(MockChimeRegulatorClient):
+        async def probe(self, request: InternalProbeRequest) -> InternalProbeResponse:
+            calls.append("chime-regulator.probe")
+            return await super().probe(request)
+
+    app = create_app(
+        settings=Settings(
+            env="local",
+            chime_regulator_mode="mock",
+            escapement_gear_mode="mock",
+            pendulum_cache_mode="mock",
+        ),
+        cache_client=TrackingCacheClient(),
+        escapement_client=TrackingEscapementClient(),
+        chime_client=TrackingChimeClient(),
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        sess_resp = await client.post("/api/session", json={})
+        session_id = sess_resp.json()["session_id"]
+
+        for target in ("pendulum-cache", "escapement-gear", "chime-regulator"):
+            resp = await client.post(
+                "/api/action",
+                json={
+                    "session_id": session_id,
+                    "stage_id": 1,
+                    "action": "PROBE",
+                    "target": target,
+                    "value": 50,
+                },
+            )
+            assert resp.status_code == 200
+            spans = resp.json()["latest_trace"]["spans"]
+            assert any(s["operation_name"] == f"probe.{target}" for s in spans)
+            for span in spans:
+                assert not any(k.startswith("gauge.") for k in span["attributes"])
+            if target == "chime-regulator":
+                probe_span = next(
+                    s for s in spans if s["operation_name"] == "probe.chime-regulator"
+                )
+                index_span = next(
+                    s for s in spans if s["operation_name"] == "POST /internal/traces"
+                )
+                assert probe_span["duration_ms"] == 780
+                assert index_span["duration_ms"] < probe_span["duration_ms"]
+
+    assert calls == [
+        "pendulum-cache.probe",
+        "escapement-gear.probe",
+        "chime-regulator.probe",
+    ]

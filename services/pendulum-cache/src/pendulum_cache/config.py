@@ -19,6 +19,8 @@ class Settings:
     otel_service_name: str = "pendulum-cache"
     otel_exporter_otlp_endpoint: str | None = None
     honeycomb_api_key: str | None = None
+    cold_start_delay_ms: int = 750
+    warm_baseline_delay_ms: int = 35
 
 
 def load_settings() -> Settings:
@@ -37,4 +39,6 @@ def load_settings() -> Settings:
         otel_service_name=os.getenv("OTEL_SERVICE_NAME", "pendulum-cache"),
         otel_exporter_otlp_endpoint=os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT") or None,
         honeycomb_api_key=os.getenv("HONEYCOMB_API_KEY") or None,
+        cold_start_delay_ms=int(os.getenv("COLD_START_DELAY_MS", "750")),
+        warm_baseline_delay_ms=int(os.getenv("WARM_BASELINE_DELAY_MS", "35")),
     )

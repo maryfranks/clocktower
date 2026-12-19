@@ -38,7 +38,9 @@ from switchboard_room.models import (
     ActionRequest,
     ActionResponse,
     CachedSessionState,
+    InternalProbeRequest,
     InternalTickRequest,
+    InternalTickResponse,
     SessionRequest,
     SessionResponse,
     TracesResponse,
@@ -92,7 +94,7 @@ async def _call_upstream[T](service_name: str, coro: Awaitable[T]) -> T:
 
 
 def _mark_trace_indexer_degraded(waterfall: TraceWaterfall) -> TraceWaterfall:
-    """Mark the chime-regulator child span as ERROR when trace indexing degrades."""
+    """Mark the chime-regulator trace indexing span as ERROR when trace indexing degrades."""
     updated_spans = [
         span.model_copy(
             update={
@@ -100,11 +102,34 @@ def _mark_trace_indexer_degraded(waterfall: TraceWaterfall) -> TraceWaterfall:
                 "attributes": {**span.attributes, "trace.indexed": False},
             }
         )
-        if span.service_name == "chime-regulator"
+        if span.service_name == "chime-regulator" and span.operation_name == "POST /internal/traces"
         else span
         for span in waterfall.spans
     ]
     return waterfall.model_copy(update={"spans": updated_spans})
+
+
+def _update_chime_span_timing(waterfall: TraceWaterfall, chime_index_ms: int) -> TraceWaterfall:
+    """Update the returned trace indexing span and root total_duration_ms with measured latency."""
+    updated_spans = [
+        span.model_copy(update={"duration_ms": chime_index_ms})
+        if span.service_name == "chime-regulator" and span.operation_name == "POST /internal/traces"
+        else span
+        for span in waterfall.spans
+    ]
+    total_duration_ms = max(span.start_offset_ms + span.duration_ms for span in updated_spans)
+    updated_spans = [
+        span.model_copy(update={"duration_ms": total_duration_ms})
+        if span.parent_span_id is None
+        else span
+        for span in updated_spans
+    ]
+    return waterfall.model_copy(
+        update={
+            "total_duration_ms": total_duration_ms,
+            "spans": updated_spans,
+        }
+    )
 
 
 def _build_cache_client(
@@ -307,6 +332,10 @@ def create_app(
                 otel_span.set_attribute("action.value", body.value)
 
                 async with session_locks.get(body.session_id):
+                    action_started = time.perf_counter()
+                    cache_start_offset_ms = max(
+                        0, int(round((time.perf_counter() - action_started) * 1000))
+                    )
                     cache_started = time.perf_counter()
                     cached = await _call_upstream(
                         "pendulum-cache", cache.get_state(body.session_id)
@@ -323,19 +352,56 @@ def create_app(
                     is_warm = (
                         body.target == "switchboard-room" or body.target in cached.warm_targets
                     )
-                    tick_resp = await _call_upstream(
-                        "escapement-gear",
-                        escapement.tick(
-                            InternalTickRequest(
-                                session_id=body.session_id,
-                                stage_id=body.stage_id,
-                                action=body.action,
-                                target=body.target,
-                                value=body.value,
-                                is_warm=is_warm,
-                            )
-                        ),
+                    target_start_offset_ms = max(
+                        cache_start_offset_ms + cache_lookup_ms,
+                        int(round((time.perf_counter() - action_started) * 1000)),
                     )
+                    target_started = time.perf_counter()
+                    if body.action == "PROBE" and body.target in STAGE_1_TARGETS:
+                        probe_req = InternalProbeRequest(
+                            session_id=body.session_id,
+                            stage_id=body.stage_id,
+                            is_warm=is_warm,
+                        )
+                        if body.target == "pendulum-cache":
+                            probe_resp = await _call_upstream(
+                                "pendulum-cache", cache.probe(probe_req)
+                            )
+                        elif body.target == "chime-regulator":
+                            probe_resp = await _call_upstream(
+                                "chime-regulator", chime.probe(probe_req)
+                            )
+                        else:
+                            probe_resp = await _call_upstream(
+                                "escapement-gear", escapement.probe(probe_req)
+                            )
+                        measured_target_ms = max(
+                            1, int(round((time.perf_counter() - target_started) * 1000))
+                        )
+                        target_duration_ms = max(probe_resp.duration_ms, measured_target_ms)
+                        tick_resp = InternalTickResponse(
+                            duration_ms=target_duration_ms,
+                            cold_start=probe_resp.cold_start,
+                            status=probe_resp.status,
+                            message=probe_resp.message,
+                            span=probe_resp.span.model_copy(
+                                update={"duration_ms": target_duration_ms}
+                            ),
+                        )
+                    else:
+                        tick_resp = await _call_upstream(
+                            "escapement-gear",
+                            escapement.tick(
+                                InternalTickRequest(
+                                    session_id=body.session_id,
+                                    stage_id=body.stage_id,
+                                    action=body.action,
+                                    target=body.target,
+                                    value=body.value,
+                                    is_warm=is_warm,
+                                )
+                            ),
+                        )
 
                     updated_cached, gauges, status, log_line = evaluate_stage1_action(
                         cached=cached,
@@ -350,6 +416,10 @@ def create_app(
 
                 span_ctx = otel_span.get_span_context()
                 trace_id = f"{span_ctx.trace_id:032x}" if span_ctx.trace_id != 0 else uuid4().hex
+                chime_start_offset_ms = max(
+                    target_start_offset_ms + tick_resp.duration_ms,
+                    int(round((time.perf_counter() - action_started) * 1000)),
+                )
                 waterfall = assemble_waterfall(
                     trace_id=trace_id,
                     action=body.action,
@@ -358,10 +428,14 @@ def create_app(
                     gauges=gauges,
                     tick_resp=tick_resp,
                     cache_lookup_ms=cache_lookup_ms,
+                    cache_start_offset_ms=cache_start_offset_ms,
+                    tick_start_offset_ms=target_start_offset_ms,
+                    chime_start_offset_ms=chime_start_offset_ms,
                 )
                 record_gauge_attributes(otel_span, gauges, waterfall)
 
                 chamber_logs = [log_line]
+                chime_started = time.perf_counter()
                 try:
                     await chime.record_trace(body.session_id, waterfall)
                 except httpx.HTTPError:
@@ -373,6 +447,8 @@ def create_app(
                     )
                     chamber_logs.append(CHAMBER_TRACE_INDEXER_DEGRADED_LOG)
                     waterfall = _mark_trace_indexer_degraded(waterfall)
+                chime_index_ms = max(1, int(round((time.perf_counter() - chime_started) * 1000)))
+                waterfall = _update_chime_span_timing(waterfall, chime_index_ms)
 
                 state = build_stage_state(
                     cached=updated_cached,

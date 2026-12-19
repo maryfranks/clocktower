@@ -59,6 +59,33 @@ async def test_http_orchestration_oidc_and_gauge_stripping(
                 states[sid] = json.loads(request.content.decode())
                 return httpx.Response(200, json=states[sid])
 
+        if path == "/internal/probe":
+            req = json.loads(request.content.decode())
+            cold_start = not req["is_warm"]
+            duration_ms = 780 if cold_start else 35
+            return httpx.Response(
+                200,
+                json={
+                    "duration_ms": duration_ms,
+                    "cold_start": cold_start,
+                    "status": "OK",
+                    "message": "PROBE escapement-gear ok",
+                    "span": {
+                        "span_id": "probe-span-1",
+                        "parent_span_id": None,
+                        "service_name": "escapement-gear",
+                        "operation_name": "probe.escapement-gear",
+                        "start_offset_ms": 0,
+                        "duration_ms": duration_ms,
+                        "status": "OK",
+                        "attributes": {
+                            "container.cold_start": cold_start,
+                            "target.warm": True,
+                        },
+                    },
+                },
+            )
+
         if path == "/internal/tick":
             req = json.loads(request.content.decode())
             cold_start = req["action"] == "PROBE" and not req["is_warm"]
@@ -192,6 +219,26 @@ async def test_action_degrades_gracefully_when_chime_regulator_fails() -> None:
             if request.method == "POST":
                 states[sid] = json.loads(request.content.decode())
                 return httpx.Response(200, json=states[sid])
+        if path == "/internal/probe":
+            return httpx.Response(
+                200,
+                json={
+                    "duration_ms": 780,
+                    "cold_start": True,
+                    "status": "OK",
+                    "message": "PROBE escapement-gear: cold-start response recorded.",
+                    "span": {
+                        "span_id": "probe-1",
+                        "parent_span_id": None,
+                        "service_name": "escapement-gear",
+                        "operation_name": "probe.escapement-gear",
+                        "start_offset_ms": 0,
+                        "duration_ms": 780,
+                        "status": "OK",
+                        "attributes": {"container.cold_start": True},
+                    },
+                },
+            )
         if path == "/internal/tick":
             return httpx.Response(
                 200,

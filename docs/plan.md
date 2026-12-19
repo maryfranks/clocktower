@@ -121,7 +121,8 @@ To keep the CRT Trace Screen strictly diegetic while teaching real-world observa
 * **Objective:** Wake the dormant downstream clockwork services from a cold state and verify all subsystems are responsive before engaging the tower.
 * **Mechanics & Telemetry:**
   * All downstream Cloud Run services (`pendulum-cache`, `escapement-gear`, and `chime-regulator`) begin dormant (scaled to zero).
-  * Pressing `PROBE` dispatches an initial request across the microservices, capturing cold-start boot latency and setting `container.cold_start = true` on newly initialized spans.
+  * Pressing `PROBE` dispatches `POST /internal/probe` directly to the selected downstream service (`pendulum-cache`, `escapement-gear`, or `chime-regulator`) with W3C trace propagation, capturing real round-trip latency and setting `container.cold_start = true` on cold responses.
+  * Each downstream service uses hybrid cold-start behavior: its first request since process startup is reported as a real cold start without extra synthetic sleep, while subsequent requests for a session where `is_warm == false` (e.g., after `RESET` or when another player already warmed the container) apply the configured synthetic `COLD_START_DELAY_MS` floor. Player-facing spans report `container.cold_start` and measured durations uniformly without distinguishing real vs. simulated cold starts.
   * Inspecting the trace waterfall in Trace View reveals which subsystem incurred the heaviest boot delay and confirms warm responsiveness on subsequent probes.
   * Pressing `ENGAGE` succeeds once all three downstream services respond within warm baseline thresholds.
 * **Analog Gauge Behavior:**
