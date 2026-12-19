@@ -299,4 +299,71 @@ describe("App routing and workspace integration", () => {
       advanceSpy.mockRestore();
     }
   });
+
+  it("stays on Stage 0 and retries automatically on transient 502/503/504 until Stage 1 wakes", async () => {
+    vi.useFakeTimers();
+    sessionStorage.clear();
+    const base = mockCreateSession();
+    const createSpy = vi
+      .spyOn(clocktowerClient, "createOrResumeSession")
+      .mockRejectedValueOnce(new Error("502 Bad Gateway"))
+      .mockRejectedValueOnce(new Error("504 Gateway Timeout"))
+      .mockResolvedValueOnce(base);
+
+    try {
+      const IndexComponent = IndexRoute.options.component!;
+      render(<IndexComponent />);
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(createSpy).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.getByText("Stage 0 — Waking the Switchboard")).toBeInTheDocument();
+      expect(screen.getByText("WAKING SWITCHBOARD…")).toBeInTheDocument();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      expect(createSpy).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.getByText("Stage 0 — Waking the Switchboard")).toBeInTheDocument();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(createSpy).toHaveBeenCalledTimes(3);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.getByText("Stage 1: Wake the Tower")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "PROBE" })).toBeEnabled();
+    } finally {
+      createSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows SIGNAL FAULT after exhausting transient cold-start retries", async () => {
+    vi.useFakeTimers();
+    sessionStorage.clear();
+    const createSpy = vi
+      .spyOn(clocktowerClient, "createOrResumeSession")
+      .mockRejectedValue(new Error("502 Bad Gateway"));
+
+    try {
+      const IndexComponent = IndexRoute.options.component!;
+      render(<IndexComponent />);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+
+      expect(createSpy).toHaveBeenCalledTimes(4);
+      expect(screen.getByRole("alert")).toHaveTextContent(/502 Bad Gateway/i);
+      expect(screen.getByRole("button", { name: "Retry connection" })).toBeEnabled();
+    } finally {
+      createSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
 });

@@ -254,4 +254,30 @@ describe("Frontend bug-fix regressions", () => {
       else process.env["SWITCHBOARD_URL"] = prevUrl;
     }
   });
+
+  it("uses a 60s timeout and returns 504 on TimeoutError in server.ts", async () => {
+    const timeoutErr = new Error("The operation timed out");
+    timeoutErr.name = "TimeoutError";
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(timeoutErr);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const prevUrl = process.env["SWITCHBOARD_URL"];
+    process.env["SWITCHBOARD_URL"] = "http://switchboard.internal:8000";
+
+    try {
+      const { default: serverHandler } = await import("@/server");
+      const req = new Request("https://tower.example/api/session", { method: "POST" });
+      const res = await serverHandler.fetch(req, {}, {});
+      expect(timeoutSpy).toHaveBeenCalledWith(60_000);
+      expect(res.status).toBe(504);
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(body["error"]).toContain("timed out");
+    } finally {
+      timeoutSpy.mockRestore();
+      fetchSpy.mockRestore();
+      errorSpy.mockRestore();
+      if (prevUrl === undefined) delete process.env["SWITCHBOARD_URL"];
+      else process.env["SWITCHBOARD_URL"] = prevUrl;
+    }
+  });
 });

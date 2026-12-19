@@ -262,17 +262,20 @@ def create_app(
                             logs = [format_stage_advanced_log(cached.stage_id)]
 
                 gauges = initial_gauges_for_state(cached)
-                try:
-                    traces_resp = await chime.get_traces(cached.session_id)
-                    recent_traces = traces_resp.traces[:5]
-                except httpx.HTTPError:
-                    logger.warning(
-                        "Failed to fetch recent traces from chime-regulator for session %s; "
-                        "degrading gracefully",
-                        cached.session_id,
-                        exc_info=True,
-                    )
-                    recent_traces = []
+                if existing is None:
+                    recent_traces: list[TraceWaterfall] = []
+                else:
+                    try:
+                        traces_resp = await chime.get_traces(cached.session_id)
+                        recent_traces = traces_resp.traces[:5]
+                    except httpx.HTTPError:
+                        logger.warning(
+                            "Failed to fetch recent traces from chime-regulator for session %s; "
+                            "degrading gracefully",
+                            cached.session_id,
+                            exc_info=True,
+                        )
+                        recent_traces = []
 
                 otel_span.set_attribute("session.id", cached.session_id)
                 otel_span.set_attribute("stage.id", cached.stage_id)

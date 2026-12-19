@@ -90,6 +90,12 @@ const DORMANT_GAUGES: GaugeReadings = {
   reserve_pressure: 0,
 };
 
+const BOOT_RETRY_DELAYS_MS = [1500, 3000, 5000] as const;
+
+function isTransientWakeError(err: unknown): boolean {
+  return err instanceof Error && /^(502|503|504)\b/.test(err.message);
+}
+
 function formatError(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback;
 }
@@ -162,8 +168,23 @@ function Index() {
       setError(null);
       try {
         const saved = sessionStorage.getItem(SESSION_KEY);
-        const r = await createOrResumeSession(saved ? { session_id: saved } : {});
-        if (!isCancelled?.()) applySession(r);
+        const req = saved ? { session_id: saved } : {};
+        for (let attempt = 0; ; attempt++) {
+          try {
+            const r = await createOrResumeSession(req);
+            if (!isCancelled?.()) applySession(r);
+            return;
+          } catch (err: unknown) {
+            const delayMs = BOOT_RETRY_DELAYS_MS[attempt];
+            if (isCancelled?.() || delayMs === undefined || !isTransientWakeError(err)) {
+              throw err;
+            }
+            await new Promise<void>((resolve) => {
+              window.setTimeout(resolve, delayMs);
+            });
+            if (isCancelled?.()) return;
+          }
+        }
       } catch (err: unknown) {
         if (!isCancelled?.())
           setError(formatError(err, "Failed to initialize Clock Tower session."));

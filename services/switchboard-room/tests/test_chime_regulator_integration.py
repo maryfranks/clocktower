@@ -255,3 +255,52 @@ async def test_action_degrades_gracefully_when_chime_regulator_fails() -> None:
         assert len(chime_spans) == 1
         assert chime_spans[0].status == "ERROR"
         assert chime_spans[0].attributes["trace.indexed"] is False
+
+
+async def test_fresh_session_skips_chime_regulator_get_traces() -> None:
+    states: dict[str, dict[str, object]] = {}
+    chime_calls: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.startswith("/internal/state/"):
+            sid = path.rsplit("/", 1)[-1]
+            if request.method == "GET":
+                if sid not in states:
+                    return httpx.Response(404)
+                return httpx.Response(200, json=states[sid])
+            if request.method == "POST":
+                states[sid] = json.loads(request.content.decode())
+                return httpx.Response(200, json=states[sid])
+        if path.startswith("/internal/traces/"):
+            chime_calls.append((request.method, path))
+            return httpx.Response(200, json={"session_id": path.rsplit("/", 1)[-1], "traces": []})
+        return httpx.Response(404)
+
+    async_http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    auth = OidcAuthHeaderProvider(env="local")
+    app = create_app(
+        settings=Settings(env="local"),
+        cache_client=HttpPendulumCacheClient("http://pendulum", auth, http_client=async_http),
+        escapement_client=HttpEscapementGearClient(
+            "http://escapement", auth, http_client=async_http
+        ),
+        chime_client=HttpChimeRegulatorClient("http://chime", auth, http_client=async_http),
+    )
+
+    async with (
+        async_http,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as client,
+    ):
+        fresh = await client.post("/api/session", json={})
+        assert fresh.status_code == 200
+        fresh_id = fresh.json()["session_id"]
+        assert fresh.json()["recent_traces"] == []
+        assert chime_calls == []
+
+        resumed = await client.post("/api/session", json={"session_id": fresh_id})
+        assert resumed.status_code == 200
+        assert chime_calls == [("GET", f"/internal/traces/{fresh_id}")]
