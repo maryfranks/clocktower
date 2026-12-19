@@ -1,8 +1,29 @@
 # The Clock Tower
 
+[![Frontend CI](https://github.com/maryfranks/clocktower/actions/workflows/frontend-PR.yaml/badge.svg)](https://github.com/maryfranks/clocktower/actions/workflows/frontend-PR.yaml)
+[![Switchboard Room CI](https://github.com/maryfranks/clocktower/actions/workflows/switchboard-room-PR.yaml/badge.svg)](https://github.com/maryfranks/clocktower/actions/workflows/switchboard-room-PR.yaml)
+[![Chime Regulator CI](https://github.com/maryfranks/clocktower/actions/workflows/chime-regulator-PR.yaml/badge.svg)](https://github.com/maryfranks/clocktower/actions/workflows/chime-regulator-PR.yaml)
+[![Escapement Gear CI](https://github.com/maryfranks/clocktower/actions/workflows/escapement-gear-PR.yaml/badge.svg)](https://github.com/maryfranks/clocktower/actions/workflows/escapement-gear-PR.yaml)
+[![Pendulum Cache CI](https://github.com/maryfranks/clocktower/actions/workflows/pendulum-cache-PR.yaml/badge.svg)](https://github.com/maryfranks/clocktower/actions/workflows/pendulum-cache-PR.yaml)
+
 **Live Application:** [https://clocktower.littlefuzzydinos.com](https://clocktower.littlefuzzydinos.com)
 
+**Status:** Phase 1 live — Stage 1 (`Wake the Tower`) is playable end-to-end across all four deployed microservices; Stages 2–5 are tracked in open issues.
+
 *The Clock Tower* is an interactive distributed-systems observability puzzle game. Players act as clockwork engineers stabilizing a multi-service mechanical tower across five escalating stages—diagnosing cold starts, resonance latency, cache Time-To-Live (TTL) decay, hidden span attributes, and cascading circuit-breaker faults by reading live distributed trace waterfalls and analog chamber gauges rather than traditional text logs.
+
+<!-- TODO: Add screenshots/GIFs to docs/assets/ -->
+![Switchboard Console and Trace View waterfall](docs/assets/switchboard-trace-view.png)
+*The Switchboard Console with live analog gauges and the Trace View waterfall.*
+
+![Exported Clock Tower trace in Grafana](docs/assets/grafana-trace.png)
+*A live exported Stage 1 trace flowing through the custom OTel Collector → VictoriaMetrics → Grafana pipeline.*
+
+### Why I Built This
+
+I built *The Clock Tower* after giving a generic answer in an interview to *"what value does distributed tracing bring to an observability stack?"*—I wanted a fun, hands-on way to articulate where traces fill the gaps that metrics alone miss, while putting my self-deployed [OTel Collector pipeline](https://github.com/maryfranks/otel-collector) to real use. For the full story behind the design, what worked, and where I had to rein in coding agents on infrastructure and deployment files, see [`ai_usage.md`](ai_usage.md).
+
+---
 
 ## Architecture Overview
 
@@ -19,6 +40,87 @@ switchboard-room (Public Gateway & Orchestrator — strips gauge.* & flushes OTe
 ```
 
 For full request sequence diagrams, stage physics, and infrastructure details, see [`docs/architecture.md`](docs/architecture.md) and [`docs/plan.md`](docs/plan.md).
+
+---
+
+## Implementation Status & Roadmap
+
+### Phase 1: Core Loop & Baseline Telemetry *(Implemented)*
+
+* **Full Console & Four-Service Backend:** `app/web` switchboard console paired with `switchboard-room`, `chime-regulator`, `escapement-gear`, and `pendulum-cache` deployed to Cloudflare Workers and Google Cloud Run.
+* **Stage 1 (`Wake the Tower`) & Stage Progression:** End-to-end Stage 1 puzzle loop (cold-start vs. warm latency, `gauge.*` stripping, and `advance_stage` session progression).
+* **Live OTel Collector → VictoriaMetrics → Grafana Stack:** All four deployed services export live OTLP spans to my self-hosted collector at `collector.littlefuzzydinos.com` ([`otel-collector`](https://github.com/maryfranks/otel-collector)) running on GCP, feeding VictoriaMetrics and Grafana dashboards for real-world telemetry beyond the in-game Trace View.
+
+### Phase 2: Stages 2–5 & CI End-to-End Verification *(Planned)*
+
+* **Stages 2–5 Puzzle Mechanics:** Resonance tuning (Stage 2), staggered Redis TTL decay (Stage 3), hidden counterweight attributes (Stage 4), and cascading torque circuit breakers (Stage 5) using the same fixed console UI.
+* **CI-Only E2E Suite (`tests/e2e/`):** Post-deploy verification against live Cloud Run and Upstash Redis endpoints.
+
+### Phase 3: Bring-Your-Own-Honeycomb Local Mode *(Planned)*
+
+* **Local BYO-Key Experience:** Streamlined local quickstart for connecting your own Honeycomb account (using `HONEYCOMB_API_KEY`, which the services already fail open for when unset) and playing through all five stages with full external telemetry.
+* **Rich `gauge.*` Telemetry Across All Stages:** Stage-specific physical telemetry (`gauge.mains_tension.*`, `gauge.resonance_drag.*`, `gauge.reserve_pressure.*`) exported externally while stripped before traces reach the browser UI.
+* **Custom Query Boards & Triggers:** Companion Honeycomb board definitions showcasing cold-start latency distributions, cache TTL decay curves, and circuit-breaker error spikes.
+
+---
+
+## Repository Structure
+
+```text
+clocktower/
+├── AGENTS.md                        # Guardrails for AI coding agents (service isolation, contract rules)
+├── Makefile                         # Unified lint, format, typecheck, and test targets
+├── README.md                        # Portfolio overview, local development, and roadmap
+├── ai_usage.md                      # AI-assisted development notes and prompts
+├── openapi.yaml                     # Single source of truth for public & internal REST schemas
+├── docs/
+│   ├── architecture.md              # System design, sequence flows, and deployment topology
+│   ├── design_system.md             # Frontend design specifications
+│   └── plan.md                      # Stage 1–5 puzzle mechanics, gauge physics, and design rules
+├── .github/
+│   └── workflows/
+│       ├── _service-pr.yaml         # Reusable PR verification workflow for backend services
+│       ├── _service-deploy.yaml     # Reusable Artifact Registry build & Cloud Run deploy workflow
+│       ├── frontend-PR.yaml         # Frontend PR lint, typecheck, test, and build
+│       ├── frontend-deploy.yaml     # Frontend deploy to Cloudflare Workers via wrangler
+│       ├── switchboard-room-{PR,deploy}.yaml
+│       ├── chime-regulator-{PR,deploy}.yaml
+│       ├── escapement-gear-{PR,deploy}.yaml
+│       └── pendulum-cache-{PR,deploy}.yaml
+├── app/
+│   └── web/                         # Vite + React + TypeScript + TanStack Start UI
+│       ├── AGENTS.md                # Frontend-specific agent guardrails
+│       ├── README.md                # Frontend configuration, proxy, and local run card
+│       ├── package.json
+│       ├── vite.config.ts
+│       └── src/                     # api/, components/, data/, lib/, routes/, test/
+├── services/
+│   ├── switchboard-room/            # Public gateway, stage orchestrator, OTel flush, & gauge.* stripping
+│   │   ├── README.md
+│   │   ├── deploy/{Dockerfile,service.yaml}
+│   │   ├── pyproject.toml
+│   │   ├── src/
+│   │   └── tests/
+│   ├── chime-regulator/             # Redis-backed rolling trace waterfall indexer
+│   │   ├── README.md
+│   │   ├── deploy/{Dockerfile,service.yaml}
+│   │   ├── pyproject.toml
+│   │   ├── src/
+│   │   └── tests/
+│   ├── escapement-gear/             # Mechanical timing, cold-start, & synthetic latency simulator
+│   │   ├── README.md
+│   │   ├── deploy/{Dockerfile,service.yaml}
+│   │   ├── pyproject.toml
+│   │   ├── src/
+│   │   └── tests/
+│   └── pendulum-cache/              # Redis session & bounded TTL persistence service
+│       ├── README.md
+│       ├── deploy/{Dockerfile,service.yaml}
+│       ├── pyproject.toml
+│       ├── src/
+│       └── tests/
+└── tests/                           # Reserved for future E2E integration tests
+```
 
 ---
 
@@ -118,84 +220,3 @@ There are three ways to run The Clock Tower locally depending on what you want t
   uv run pytest
   ```
 * **End-to-End Integration Tests:** `tests/` is reserved for future end-to-end (E2E) integration tests (`tests/e2e/` is planned post-Phase 1).
-
----
-
-## Repository Structure
-
-```text
-clocktower/
-├── AGENTS.md                        # Guardrails for AI coding agents (service isolation, contract rules)
-├── Makefile                         # Unified lint, format, typecheck, and test targets
-├── README.md                        # Portfolio overview, local development, and roadmap
-├── ai_usage.md                      # AI-assisted development notes and prompts
-├── openapi.yaml                     # Single source of truth for public & internal REST schemas
-├── docs/
-│   ├── architecture.md              # System design, sequence flows, and deployment topology
-│   ├── design_system.md             # Frontend design specifications
-│   └── plan.md                      # Stage 1–5 puzzle mechanics, gauge physics, and design rules
-├── .github/
-│   └── workflows/
-│       ├── _service-pr.yaml         # Reusable PR verification workflow for backend services
-│       ├── _service-deploy.yaml     # Reusable Artifact Registry build & Cloud Run deploy workflow
-│       ├── frontend-PR.yaml         # Frontend PR lint, typecheck, test, and build
-│       ├── frontend-deploy.yaml     # Frontend deploy to Cloudflare Workers via wrangler
-│       ├── switchboard-room-{PR,deploy}.yaml
-│       ├── chime-regulator-{PR,deploy}.yaml
-│       ├── escapement-gear-{PR,deploy}.yaml
-│       └── pendulum-cache-{PR,deploy}.yaml
-├── app/
-│   └── web/                         # Vite + React + TypeScript + TanStack Start UI
-│       ├── AGENTS.md                # Frontend-specific agent guardrails
-│       ├── README.md                # Frontend configuration, proxy, and local run card
-│       ├── package.json
-│       ├── vite.config.ts
-│       └── src/                     # api/, components/, data/, lib/, routes/, test/
-├── services/
-│   ├── switchboard-room/            # Public gateway, stage orchestrator, OTel flush, & gauge.* stripping
-│   │   ├── README.md
-│   │   ├── deploy/{Dockerfile,service.yaml}
-│   │   ├── pyproject.toml
-│   │   ├── src/
-│   │   └── tests/
-│   ├── chime-regulator/             # Redis-backed rolling trace waterfall indexer
-│   │   ├── README.md
-│   │   ├── deploy/{Dockerfile,service.yaml}
-│   │   ├── pyproject.toml
-│   │   ├── src/
-│   │   └── tests/
-│   ├── escapement-gear/             # Mechanical timing, cold-start, & synthetic latency simulator
-│   │   ├── README.md
-│   │   ├── deploy/{Dockerfile,service.yaml}
-│   │   ├── pyproject.toml
-│   │   ├── src/
-│   │   └── tests/
-│   └── pendulum-cache/              # Redis session & bounded TTL persistence service
-│       ├── README.md
-│       ├── deploy/{Dockerfile,service.yaml}
-│       ├── pyproject.toml
-│       ├── src/
-│       └── tests/
-└── tests/                           # Reserved for future E2E integration tests
-```
-
----
-
-## Implementation Status & Roadmap
-
-### Phase 1: Core Loop & Baseline Telemetry *(Implemented)*
-
-* **Full Console & Four-Service Backend:** `app/web` switchboard console paired with `switchboard-room`, `chime-regulator`, `escapement-gear`, and `pendulum-cache` deployed to Cloudflare Workers and Google Cloud Run.
-* **Stage 1 (`Wake the Tower`) & Stage Progression:** End-to-end Stage 1 puzzle loop (cold-start vs. warm latency, `gauge.*` stripping, and `advance_stage` session progression).
-* **Baseline OTLP / Honeycomb Export:** All four services already wire `OTEL_EXPORTER_OTLP_ENDPOINT` and `HONEYCOMB_API_KEY` (failing open when unset), so you can set `HONEYCOMB_API_KEY` locally today to stream Stage 1 traces directly to Honeycomb.
-
-### Phase 2: Stages 2–5 & CI End-to-End Verification *(Planned)*
-
-* **Stages 2–5 Puzzle Mechanics:** Resonance tuning (Stage 2), staggered Redis TTL decay (Stage 3), hidden counterweight attributes (Stage 4), and cascading torque circuit breakers (Stage 5) using the same fixed console UI.
-* **CI-Only E2E Suite (`tests/e2e/`):** Post-deploy verification against live Cloud Run and Upstash Redis endpoints.
-
-### Phase 3: Bring-Your-Own-Honeycomb Local Mode *(Planned)*
-
-* **Local BYO-Key Experience:** Streamlined local quickstart for connecting your own Honeycomb account and playing through all five stages with full external telemetry.
-* **Rich `gauge.*` Telemetry Across All Stages:** Stage-specific physical telemetry (`gauge.mains_tension.*`, `gauge.resonance_drag.*`, `gauge.reserve_pressure.*`) exported to Honeycomb while stripped before traces reach the browser UI.
-* **Custom Query Boards & Triggers:** Companion Honeycomb board definitions showcasing cold-start latency distributions, cache TTL decay curves, and circuit-breaker error spikes.
