@@ -137,7 +137,11 @@ function parseBlockScalar(
   return [lines.join(fold ? " " : "\n"), idx];
 }
 
-function parseSequence(tokens: YamlToken[], startIdx: number, seqIndent: number): [unknown[], number] {
+function parseSequence(
+  tokens: YamlToken[],
+  startIdx: number,
+  seqIndent: number,
+): [unknown[], number] {
   const items: unknown[] = [];
   let idx = startIdx;
   while (idx < tokens.length) {
@@ -182,7 +186,12 @@ function parseSequence(tokens: YamlToken[], startIdx: number, seqIndent: number)
         const [subKey, subValStr] = subKv;
         idx += 1;
         if (subValStr === ">" || subValStr === ">-" || subValStr === "|" || subValStr === "|-") {
-          const [val, nextIdx] = parseBlockScalar(tokens, idx, itemIndent, subValStr.startsWith(">"));
+          const [val, nextIdx] = parseBlockScalar(
+            tokens,
+            idx,
+            itemIndent,
+            subValStr.startsWith(">"),
+          );
           entry[subKey] = val;
           idx = nextIdx;
         } else if (subValStr) {
@@ -204,7 +213,11 @@ function parseSequence(tokens: YamlToken[], startIdx: number, seqIndent: number)
   return [items, idx];
 }
 
-function parseMapping(tokens: YamlToken[], startIdx: number, mapIndent: number): [JsonObject, number] {
+function parseMapping(
+  tokens: YamlToken[],
+  startIdx: number,
+  mapIndent: number,
+): [JsonObject, number] {
   const mapping: JsonObject = {};
   let idx = startIdx;
   while (idx < tokens.length) {
@@ -279,9 +292,7 @@ function validateNode(
   path: string,
 ): string[] {
   const schema =
-    typeof rawSchema["$ref"] === "string"
-      ? resolveSchemaRef(spec, rawSchema["$ref"])
-      : rawSchema;
+    typeof rawSchema["$ref"] === "string" ? resolveSchemaRef(spec, rawSchema["$ref"]) : rawSchema;
 
   if (value === null) {
     return schema["nullable"] === true ? [] : [`${path}: expected non-null value`];

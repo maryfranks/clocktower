@@ -51,9 +51,7 @@ describe("OpenAPI contract validation (app/web)", () => {
       const tsFields = extractInterfaceFields(typesSource, name);
       const required = Array.isArray(schema["required"]) ? (schema["required"] as string[]) : [];
       for (const req of required) {
-        expect(tsFields.has(req), `${name} missing required field '${req}' in types.ts`).toBe(
-          true,
-        );
+        expect(tsFields.has(req), `${name} missing required field '${req}' in types.ts`).toBe(true);
       }
       const properties =
         typeof schema["properties"] === "object" && schema["properties"] !== null
