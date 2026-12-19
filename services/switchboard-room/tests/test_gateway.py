@@ -105,6 +105,7 @@ async def test_stage1_actions_probe_calibrate_engage_reset(
         assert early_parsed.latest_trace.status == "ERROR"
 
         # PROBE all three Stage 1 targets
+        beat_offset: int | None = None
         for target in ("chime-regulator", "escapement-gear", "pendulum-cache"):
             probe_resp = await client.post(
                 "/api/action",
@@ -121,8 +122,19 @@ async def test_stage1_actions_probe_calibrate_engage_reset(
             assert probe_parsed.latest_trace.action == "PROBE"
             assert probe_parsed.latest_trace.target == target
             assert probe_parsed.latest_trace.status == "OK"
+            if target == "escapement-gear":
+                esc_span = next(
+                    s
+                    for s in probe_parsed.latest_trace.spans
+                    if s.operation_name == "probe.escapement-gear"
+                )
+                raw_offset = esc_span.attributes["escapement.beat_offset"]
+                assert isinstance(raw_offset, int)
+                beat_offset = raw_offset
 
-        # CALIBRATE action conforms to ActionResponse
+        assert beat_offset is not None
+
+        # CALIBRATE action conforms to ActionResponse using the trace-derived beat offset
         calibrate_resp = await client.post(
             "/api/action",
             json={
@@ -130,15 +142,15 @@ async def test_stage1_actions_probe_calibrate_engage_reset(
                 "stage_id": 1,
                 "action": "CALIBRATE",
                 "target": "escapement-gear",
-                "value": 75,
+                "value": beat_offset,
             },
         )
         assert calibrate_resp.status_code == 200
         cal_parsed = ActionResponse.model_validate(calibrate_resp.json())
         assert cal_parsed.latest_trace.action == "CALIBRATE"
-        assert cal_parsed.state.slider_value == 75
+        assert cal_parsed.state.slider_value == beat_offset
 
-        # ENGAGE after all targets are warm completes Stage 1
+        # ENGAGE after all targets are warm and calibrated completes Stage 1
         engage_resp = await client.post(
             "/api/action",
             json={
@@ -146,7 +158,7 @@ async def test_stage1_actions_probe_calibrate_engage_reset(
                 "stage_id": 1,
                 "action": "ENGAGE",
                 "target": "chime-regulator",
-                "value": 75,
+                "value": beat_offset,
             },
         )
         assert engage_resp.status_code == 200
@@ -254,6 +266,7 @@ async def test_advance_stage_on_completed_stage_increments_and_resets_cache() ->
         session_resp = await client.post("/api/session", json={"session_id": None})
         session_id = session_resp.json()["session_id"]
 
+        beat_offset: int | None = None
         for target in ("chime-regulator", "escapement-gear", "pendulum-cache"):
             probe_resp = await client.post(
                 "/api/action",
@@ -266,6 +279,15 @@ async def test_advance_stage_on_completed_stage_increments_and_resets_cache() ->
                 },
             )
             assert probe_resp.status_code == 200
+            if target == "escapement-gear":
+                esc_span = next(
+                    s
+                    for s in probe_resp.json()["latest_trace"]["spans"]
+                    if s["operation_name"] == "probe.escapement-gear"
+                )
+                beat_offset = esc_span["attributes"]["escapement.beat_offset"]
+
+        assert isinstance(beat_offset, int)
 
         cal_resp = await client.post(
             "/api/action",
@@ -274,7 +296,7 @@ async def test_advance_stage_on_completed_stage_increments_and_resets_cache() ->
                 "stage_id": 1,
                 "action": "CALIBRATE",
                 "target": "escapement-gear",
-                "value": 75,
+                "value": beat_offset,
             },
         )
         assert cal_resp.status_code == 200
@@ -286,7 +308,7 @@ async def test_advance_stage_on_completed_stage_increments_and_resets_cache() ->
                 "stage_id": 1,
                 "action": "ENGAGE",
                 "target": "chime-regulator",
-                "value": 75,
+                "value": beat_offset,
             },
         )
         assert engage_resp.status_code == 200

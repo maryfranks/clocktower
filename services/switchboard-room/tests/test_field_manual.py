@@ -17,6 +17,7 @@ from switchboard_room.field_manual import (
     STAGE_1_MANUAL,
     format_calibrate_log,
     format_engage_failed_log,
+    format_engage_uncalibrated_log,
     format_probe_log,
     format_session_resumed_log,
     format_stage_advanced_log,
@@ -198,12 +199,28 @@ def test_manual_and_chamber_logs_adhere_to_design_guardrails() -> None:
         ),
         format_calibrate_log(target="escapement-gear", value=50),
         format_engage_failed_log(cold_targets=list(STAGE_1_TARGETS)),
+        format_engage_uncalibrated_log(),
     ]
 
     for text in all_texts:
         assert text.strip(), "Copy text must not be blank"
         assert "!" not in text, f"Exclamation mark found in copy: {text!r}"
         assert not _contains_emoji(text), f"Emoji character found in copy: {text!r}"
+
+
+def test_stage1_manual_and_logs_reference_trace_calibration_flow() -> None:
+    hints = " ".join(STAGE_1_MANUAL.stage_hints).lower()
+    assert "escapement.beat_offset" in hints
+    assert "trace view" in hints
+    assert "calibrate" in hints
+    assert "escapement-gear" in hints
+
+    init_text = " ".join(STAGE_1_LOGS.session_init).lower()
+    assert "trace view" in init_text
+    assert "calibrate" in init_text
+    assert "escapement.beat_offset" not in init_text
+    assert "escapement.beat_offset" not in STAGE_1_LOGS.reset.lower()
+    assert "escapement.beat_offset" not in format_engage_uncalibrated_log().lower()
 
 
 async def test_session_and_action_stage_state_validate_against_openapi() -> None:
