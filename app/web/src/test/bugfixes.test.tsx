@@ -88,7 +88,7 @@ describe("Frontend bug-fix regressions", () => {
     expect(screen.queryByText(/^switchboard-room$/i)).not.toBeInTheDocument();
   });
 
-  it("persists warm targets across refresh even when recent_traces is empty or >5 actions occurred", async () => {
+  it("derives warm targets from state.warm_targets without parsing chamber_logs or using sessionStorage", async () => {
     sessionStorage.clear();
     const base = mockCreateSession();
     const stage1Targets: SubsystemTarget[] = [
@@ -101,6 +101,7 @@ describe("Frontend bug-fix regressions", () => {
       state: {
         ...base.state,
         targets: stage1Targets,
+        warm_targets: [] as SubsystemTarget[],
         selected_target: "chime-regulator" as SubsystemTarget,
         chamber_logs: ["STAGE 1 BRIEFING ISSUED."],
       },
@@ -111,7 +112,8 @@ describe("Frontend bug-fix regressions", () => {
         ...initial,
         state: {
           ...initial.state,
-          chamber_logs: ["CHAMBER RESUMED: Stage 1 active. Warmup 1/3."],
+          warm_targets: ["chime-regulator"] as SubsystemTarget[],
+          chamber_logs: ["Arbitrary log wording without any counter."],
         },
         recent_traces: [],
       })
@@ -119,7 +121,8 @@ describe("Frontend bug-fix regressions", () => {
         ...initial,
         state: {
           ...initial.state,
-          chamber_logs: ["CHAMBER RESUMED: Stage 1 active. Warmup 0/3."],
+          warm_targets: [] as SubsystemTarget[],
+          chamber_logs: ["Warmup 3/3 misleading prose."],
         },
         recent_traces: [],
       });
@@ -128,6 +131,7 @@ describe("Frontend bug-fix regressions", () => {
       session_id: base.session_id,
       state: {
         ...initial.state,
+        warm_targets: ["chime-regulator"] as SubsystemTarget[],
         selected_target: "chime-regulator",
       },
       gauges: base.gauges,
@@ -147,15 +151,16 @@ describe("Frontend bug-fix regressions", () => {
     });
     expect(mockExecuteControlAction).toHaveBeenCalledTimes(1);
     expect(screen.getAllByText("WARM")).toHaveLength(1);
+    expect(sessionStorage.getItem(`clocktower.warm.${base.session_id}`)).toBeNull();
     unmount();
 
-    // Resume with empty recent_traces and Warmup 1/3 -> should still show 1 WARM from sessionStorage
+    // Resume with empty sessionStorage and non-matching chamber_logs -> reads state.warm_targets
     const second = render(<IndexComponent />);
     await act(async () => {});
     expect(screen.getAllByText("WARM")).toHaveLength(1);
     second.unmount();
 
-    // Resume with Warmup 0/3 -> should reconcile to 0 WARM
+    // Resume with misleading "Warmup 3/3" prose but empty warm_targets -> shows 0 WARM
     render(<IndexComponent />);
     await act(async () => {});
     expect(screen.getAllByText("COLD")).toHaveLength(3);

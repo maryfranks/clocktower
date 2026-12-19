@@ -51,6 +51,7 @@ export interface StageState {
   stage_id: number;
   stage_completed: boolean;
   targets: SubsystemTarget[];
+  warm_targets: SubsystemTarget[];
   selected_target: SubsystemTarget;
   slider_value: number;
   chamber_logs: string[];

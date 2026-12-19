@@ -202,6 +202,7 @@ def build_stage_state(
         stage_id=cached.stage_id,
         stage_completed=cached.stage_completed,
         targets=list(STAGE_1_DISPLAY_TARGETS),
+        warm_targets=list(cached.warm_targets),
         selected_target=selected_target,
         slider_value=slider_value,
         chamber_logs=chamber_logs,

@@ -462,6 +462,7 @@ async def test_session_request_and_response_conform_strictly_to_openapi_schema(
         "stage_id",
         "stage_completed",
         "targets",
+        "warm_targets",
         "selected_target",
         "slider_value",
         "chamber_logs",
@@ -791,3 +792,53 @@ async def test_stage1_probe_routes_directly_to_target_service() -> None:
         "escapement-gear.probe",
         "chime-regulator.probe",
     ]
+
+
+async def test_stage_state_exposes_warm_targets_across_session_probe_and_reset() -> None:
+    app = create_app(
+        settings=Settings(
+            env="local",
+            chime_regulator_mode="mock",
+            escapement_gear_mode="mock",
+            pendulum_cache_mode="mock",
+        ),
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        created = await client.post("/api/session", json={})
+        assert created.status_code == 200
+        session_id = created.json()["session_id"]
+        assert created.json()["state"]["warm_targets"] == []
+
+        probed = await client.post(
+            "/api/action",
+            json={
+                "session_id": session_id,
+                "stage_id": 1,
+                "action": "PROBE",
+                "target": "pendulum-cache",
+                "value": 50,
+            },
+        )
+        assert probed.status_code == 200
+        assert probed.json()["state"]["warm_targets"] == ["pendulum-cache"]
+
+        resumed = await client.post("/api/session", json={"session_id": session_id})
+        assert resumed.status_code == 200
+        assert resumed.json()["state"]["warm_targets"] == ["pendulum-cache"]
+
+        reset = await client.post(
+            "/api/action",
+            json={
+                "session_id": session_id,
+                "stage_id": 1,
+                "action": "RESET",
+                "target": "pendulum-cache",
+                "value": 50,
+            },
+        )
+        assert reset.status_code == 200
+        assert reset.json()["state"]["warm_targets"] == []

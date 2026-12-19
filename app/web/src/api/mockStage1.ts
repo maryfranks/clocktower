@@ -76,6 +76,7 @@ function toState(s: MockSession): StageState {
     stage_id: s.stage_id,
     stage_completed: s.stage_completed,
     targets: [...SUBSYSTEM_TARGETS],
+    warm_targets: [...s.warm_targets],
     selected_target: s.selected_target,
     slider_value: s.slider_value,
     chamber_logs: s.logs.slice(-12),

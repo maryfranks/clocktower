@@ -118,6 +118,7 @@ describe("App routing and workspace integration", () => {
       session_id: base.session_id,
       state: {
         ...base.state,
+        warm_targets: ["chime-regulator"],
         selected_target: "chime-regulator",
         chamber_logs: [
           ...base.state.chamber_logs,

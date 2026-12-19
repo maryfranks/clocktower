@@ -400,6 +400,12 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/SubsystemTarget"
+        warm_targets:
+          type: array
+          default: []
+          description: Subsystem targets currently marked warm in session state
+          items:
+            $ref: "#/components/schemas/SubsystemTarget"
         selected_target:
           $ref: "#/components/schemas/SubsystemTarget"
         slider_value:

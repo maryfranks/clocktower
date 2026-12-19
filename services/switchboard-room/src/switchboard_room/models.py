@@ -77,6 +77,7 @@ class StageState(BaseModel):
     stage_id: int = Field(ge=1, le=5)
     stage_completed: bool
     targets: list[SubsystemTarget]
+    warm_targets: list[SubsystemTarget] = Field(default_factory=list)
     selected_target: SubsystemTarget
     slider_value: int = Field(ge=0, le=100, multiple_of=5)
     chamber_logs: list[str]

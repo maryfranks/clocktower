@@ -38,46 +38,12 @@ export const Route = createFileRoute("/")({
 
 type Panel = "console" | "manual";
 const SESSION_KEY = "clocktower.session";
-const WARM_KEY_PREFIX = "clocktower.warm.";
-
-interface StoredWarm {
-  stage_id: number;
-  targets: SubsystemTarget[];
-}
-
-function loadWarm(sessionId: string, stageId: number): Set<SubsystemTarget> {
-  try {
-    const raw = sessionStorage.getItem(`${WARM_KEY_PREFIX}${sessionId}`);
-    if (!raw) return new Set();
-    const parsed = JSON.parse(raw) as Partial<StoredWarm>;
-    if (parsed.stage_id !== stageId || !Array.isArray(parsed.targets)) return new Set();
-    return new Set(parsed.targets);
-  } catch {
-    return new Set();
-  }
-}
-
-function saveWarm(sessionId: string, stageId: number, warm: Set<SubsystemTarget>): void {
-  try {
-    const payload: StoredWarm = { stage_id: stageId, targets: [...warm] };
-    sessionStorage.setItem(`${WARM_KEY_PREFIX}${sessionId}`, JSON.stringify(payload));
-  } catch {
-    // Ignore storage quota / privacy mode errors
-  }
-}
-
-function clearWarm(sessionId: string): void {
-  try {
-    sessionStorage.removeItem(`${WARM_KEY_PREFIX}${sessionId}`);
-  } catch {
-    // Ignore storage errors
-  }
-}
 
 const DORMANT_STATE: StageState = {
   stage_id: 1,
   stage_completed: false,
   targets: [...SUBSYSTEM_TARGETS],
+  warm_targets: [],
   selected_target: SUBSYSTEM_TARGETS[0]!,
   slider_value: 50,
   chamber_logs: [],
@@ -98,37 +64,6 @@ function isTransientWakeError(err: unknown): boolean {
 
 function formatError(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback;
-}
-
-function deriveWarmFromSession(r: SessionResponse): Set<SubsystemTarget> {
-  const stageTargets = r.state.targets.length > 0 ? r.state.targets : SUBSYSTEM_TARGETS;
-  const validSet = new Set<SubsystemTarget>(stageTargets);
-
-  if (r.state.stage_completed) {
-    return new Set(stageTargets);
-  }
-
-  for (let i = r.state.chamber_logs.length - 1; i >= 0; i--) {
-    const match = /Warmup\s+(\d+)\/(\d+)/i.exec(r.state.chamber_logs[i] ?? "");
-    if (match) {
-      const warmCount = Number(match[1]);
-      const totalCount = Number(match[2]);
-      if (warmCount === 0) return new Set();
-      if (totalCount > 0 && warmCount >= totalCount) return new Set(stageTargets);
-      break;
-    }
-  }
-
-  const warm = new Set<SubsystemTarget>(
-    [...loadWarm(r.session_id, r.state.stage_id)].filter((t) => validSet.has(t)),
-  );
-  for (const t of [...r.recent_traces].reverse()) {
-    if (t.action === "RESET") warm.clear();
-    else if (t.action === "PROBE" && t.status === "OK" && validSet.has(t.target)) {
-      warm.add(t.target);
-    }
-  }
-  return warm;
 }
 
 function Index() {
@@ -154,9 +89,7 @@ function Index() {
     setTraces(r.recent_traces);
     setTarget(r.state.selected_target);
     setValue(r.state.slider_value);
-    const reconciledWarm = deriveWarmFromSession(r);
-    saveWarm(r.session_id, r.state.stage_id, reconciledWarm);
-    setWarm(reconciledWarm);
+    setWarm(new Set(r.state.warm_targets));
     setCalibrated(false);
     setFocus("manual");
     setTab("how");
@@ -237,21 +170,13 @@ function Index() {
         setGauges(r.gauges);
         setTarget(r.state.selected_target);
         setTraces((prev) => [r.latest_trace, ...prev].slice(0, 5));
+        setWarm(new Set(r.state.warm_targets));
         if (action === "RESET") {
-          clearWarm(activeSessionId);
-          setWarm(new Set());
           setCalibrated(false);
           setFocus("manual");
           setTab("how");
-        } else {
-          if (action === "PROBE" && r.latest_trace.status === "OK") {
-            setWarm((w) => {
-              const next = new Set(w).add(r.latest_trace.target);
-              saveWarm(activeSessionId, r.state.stage_id, next);
-              return next;
-            });
-          }
-          if (action === "CALIBRATE") setCalibrated(r.latest_trace.status === "OK");
+        } else if (action === "CALIBRATE") {
+          setCalibrated(r.latest_trace.status === "OK");
         }
         if (!wasDone && r.state.stage_completed) {
           setFocus("manual");
