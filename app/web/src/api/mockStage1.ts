@@ -77,8 +77,10 @@ function toState(s: MockSession): StageState {
     stage_completed: s.stage_completed,
     targets: [...SUBSYSTEM_TARGETS],
     warm_targets: [...s.warm_targets],
+    calibrated_targets: [...s.calibrated_targets],
+    calibration_values: { ...s.calibration_values },
     selected_target: s.selected_target,
-    slider_value: s.slider_value,
+    slider_value: s.calibration_values?.[s.selected_target] ?? 50,
     chamber_logs: s.logs.slice(-12),
     manual: s.stage_id === 1 ? MANUAL : { ...MANUAL, stage_title: `Stage ${s.stage_id}` },
   };

@@ -406,6 +406,21 @@ components:
           description: Subsystem targets currently marked warm in session state
           items:
             $ref: "#/components/schemas/SubsystemTarget"
+        calibrated_targets:
+          type: array
+          default: []
+          description: Subsystem targets calibrated in the active stage
+          items:
+            $ref: "#/components/schemas/SubsystemTarget"
+        calibration_values:
+          type: object
+          default: {}
+          description: Saved calibration notch values (0-100, step 5) keyed by SubsystemTarget
+          additionalProperties:
+            type: integer
+            minimum: 0
+            maximum: 100
+            multipleOf: 5
         selected_target:
           $ref: "#/components/schemas/SubsystemTarget"
         slider_value:

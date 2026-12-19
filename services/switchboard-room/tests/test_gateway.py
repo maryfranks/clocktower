@@ -463,6 +463,8 @@ async def test_session_request_and_response_conform_strictly_to_openapi_schema(
         "stage_completed",
         "targets",
         "warm_targets",
+        "calibrated_targets",
+        "calibration_values",
         "selected_target",
         "slider_value",
         "chamber_logs",
@@ -842,3 +844,88 @@ async def test_stage_state_exposes_warm_targets_across_session_probe_and_reset()
         )
         assert reset.status_code == 200
         assert reset.json()["state"]["warm_targets"] == []
+
+
+async def test_stage_state_persists_calibration_values_across_action_session_and_reset() -> None:
+    app = create_app(
+        settings=Settings(
+            env="local",
+            chime_regulator_mode="mock",
+            escapement_gear_mode="mock",
+            pendulum_cache_mode="mock",
+        ),
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        created = await client.post("/api/session", json={})
+        assert created.status_code == 200
+        session_id = created.json()["session_id"]
+        init_state = created.json()["state"]
+        assert init_state["calibrated_targets"] == []
+        assert init_state["calibration_values"] == {}
+        assert init_state["slider_value"] == 50
+
+        cal_chime = await client.post(
+            "/api/action",
+            json={
+                "session_id": session_id,
+                "stage_id": 1,
+                "action": "CALIBRATE",
+                "target": "chime-regulator",
+                "value": 75,
+            },
+        )
+        assert cal_chime.status_code == 200
+        chime_state = cal_chime.json()["state"]
+        assert chime_state["calibrated_targets"] == ["chime-regulator"]
+        assert chime_state["calibration_values"] == {"chime-regulator": 75}
+        assert chime_state["slider_value"] == 75
+
+        cal_esc = await client.post(
+            "/api/action",
+            json={
+                "session_id": session_id,
+                "stage_id": 1,
+                "action": "CALIBRATE",
+                "target": "escapement-gear",
+                "value": 20,
+            },
+        )
+        assert cal_esc.status_code == 200
+        esc_state = cal_esc.json()["state"]
+        assert esc_state["calibrated_targets"] == ["chime-regulator", "escapement-gear"]
+        assert esc_state["calibration_values"] == {
+            "chime-regulator": 75,
+            "escapement-gear": 20,
+        }
+        assert esc_state["slider_value"] == 20
+
+        reloaded = await client.post("/api/session", json={"session_id": session_id})
+        assert reloaded.status_code == 200
+        reloaded_state = reloaded.json()["state"]
+        assert reloaded_state["selected_target"] == "chime-regulator"
+        assert reloaded_state["calibrated_targets"] == ["chime-regulator", "escapement-gear"]
+        assert reloaded_state["calibration_values"] == {
+            "chime-regulator": 75,
+            "escapement-gear": 20,
+        }
+        assert reloaded_state["slider_value"] == 75
+
+        reset = await client.post(
+            "/api/action",
+            json={
+                "session_id": session_id,
+                "stage_id": 1,
+                "action": "RESET",
+                "target": "chime-regulator",
+                "value": 75,
+            },
+        )
+        assert reset.status_code == 200
+        reset_state = reset.json()["state"]
+        assert reset_state["calibrated_targets"] == []
+        assert reset_state["calibration_values"] == {}
+        assert reset_state["slider_value"] == 50

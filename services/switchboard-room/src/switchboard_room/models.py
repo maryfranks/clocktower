@@ -78,6 +78,8 @@ class StageState(BaseModel):
     stage_completed: bool
     targets: list[SubsystemTarget]
     warm_targets: list[SubsystemTarget] = Field(default_factory=list)
+    calibrated_targets: list[SubsystemTarget] = Field(default_factory=list)
+    calibration_values: dict[str, int] = Field(default_factory=dict)
     selected_target: SubsystemTarget
     slider_value: int = Field(ge=0, le=100, multiple_of=5)
     chamber_logs: list[str]

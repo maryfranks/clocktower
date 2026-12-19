@@ -44,6 +44,8 @@ const DORMANT_STATE: StageState = {
   stage_completed: false,
   targets: [...SUBSYSTEM_TARGETS],
   warm_targets: [],
+  calibrated_targets: [],
+  calibration_values: {},
   selected_target: SUBSYSTEM_TARGETS[0]!,
   slider_value: 50,
   chamber_logs: [],
@@ -78,8 +80,8 @@ function Index() {
   const [focus, setFocus] = useState<Panel>("manual");
   const [tab, setTab] = useState<ManualTab>("how");
   const [warm, setWarm] = useState<Set<SubsystemTarget>>(new Set());
-  const [calibrated, setCalibrated] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const calibrated = state.calibrated_targets.includes(target);
 
   const applySession = useCallback((r: SessionResponse) => {
     sessionStorage.setItem(SESSION_KEY, r.session_id);
@@ -88,9 +90,8 @@ function Index() {
     setGauges(r.gauges);
     setTraces(r.recent_traces);
     setTarget(r.state.selected_target);
-    setValue(r.state.slider_value);
+    setValue(r.state.calibration_values[r.state.selected_target] ?? r.state.slider_value);
     setWarm(new Set(r.state.warm_targets));
-    setCalibrated(false);
     setFocus("manual");
     setTab("how");
   }, []);
@@ -169,14 +170,12 @@ function Index() {
         setState(r.state);
         setGauges(r.gauges);
         setTarget(r.state.selected_target);
+        setValue(r.state.calibration_values[r.state.selected_target] ?? 50);
         setTraces((prev) => [r.latest_trace, ...prev].slice(0, 5));
         setWarm(new Set(r.state.warm_targets));
         if (action === "RESET") {
-          setCalibrated(false);
           setFocus("manual");
           setTab("how");
-        } else if (action === "CALIBRATE") {
-          setCalibrated(r.latest_trace.status === "OK");
         }
         if (!wasDone && r.state.stage_completed) {
           setFocus("manual");
@@ -207,12 +206,13 @@ function Index() {
   }, [applySession, sessionId, state.stage_id]);
 
   const targets = state.targets.length > 0 ? state.targets : SUBSYSTEM_TARGETS;
-  const cycle = (d: -1 | 1) =>
-    setTarget((t) => {
-      const idx = targets.indexOf(t);
-      const base = idx === -1 ? 0 : idx;
-      return targets[(base + d + targets.length) % targets.length]!;
-    });
+  const cycle = (d: -1 | 1) => {
+    const idx = targets.indexOf(target);
+    const base = idx === -1 ? 0 : idx;
+    const next = targets[(base + d + targets.length) % targets.length]!;
+    setTarget(next);
+    setValue(state.calibration_values[next] ?? 50);
+  };
 
   const panelCls = (p: Panel) =>
     `transition-all duration-500 ease-out md:min-w-0 ${

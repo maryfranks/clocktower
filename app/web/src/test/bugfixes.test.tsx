@@ -285,4 +285,40 @@ describe("Frontend bug-fix regressions", () => {
       else process.env["SWITCHBOARD_URL"] = prevUrl;
     }
   });
+
+  it("restores per-target slider values and calibrated state on reload and target switch", async () => {
+    sessionStorage.clear();
+    const base = mockCreateSession();
+    mockCreateOrResumeSession.mockResolvedValueOnce({
+      ...base,
+      state: {
+        ...base.state,
+        targets: ["chime-regulator", "escapement-gear", "pendulum-cache"],
+        selected_target: "chime-regulator",
+        calibrated_targets: ["chime-regulator", "escapement-gear"],
+        calibration_values: {
+          "chime-regulator": 75,
+          "escapement-gear": 20,
+        },
+        slider_value: 75,
+      },
+    });
+
+    const IndexComponent = IndexRoute.options.component!;
+    render(<IndexComponent />);
+    await act(async () => {});
+
+    const lever = screen.getByLabelText("Setting lever") as HTMLInputElement;
+    expect(lever.value).toBe("75");
+
+    fireEvent.click(screen.getByLabelText("Focus switchboard"));
+    fireEvent.click(screen.getByRole("button", { name: "Next target" }));
+    expect(lever.value).toBe("20");
+
+    fireEvent.click(screen.getByRole("button", { name: "Next target" }));
+    expect(lever.value).toBe("50");
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous target" }));
+    expect(lever.value).toBe("20");
+  });
 });

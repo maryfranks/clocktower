@@ -194,18 +194,23 @@ def evaluate_stage1_action(
 def build_stage_state(
     cached: CachedSessionState,
     selected_target: SubsystemTarget,
-    slider_value: int,
-    chamber_logs: list[str],
+    slider_value: int | None = None,
+    chamber_logs: list[str] | None = None,
 ) -> StageState:
     """Build public StageState from CachedSessionState."""
+    resolved_slider_value = (
+        cached.calibration_values.get(selected_target, 50) if slider_value is None else slider_value
+    )
     return StageState(
         stage_id=cached.stage_id,
         stage_completed=cached.stage_completed,
         targets=list(STAGE_1_DISPLAY_TARGETS),
         warm_targets=list(cached.warm_targets),
+        calibrated_targets=list(cached.calibrated_targets),
+        calibration_values=dict(cached.calibration_values),
         selected_target=selected_target,
-        slider_value=slider_value,
-        chamber_logs=chamber_logs,
+        slider_value=resolved_slider_value,
+        chamber_logs=chamber_logs if chamber_logs is not None else [],
         manual=STAGE_1_MANUAL,
     )
 

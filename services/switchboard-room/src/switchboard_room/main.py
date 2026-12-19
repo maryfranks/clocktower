@@ -312,7 +312,6 @@ def create_app(
                     state=build_stage_state(
                         cached=cached,
                         selected_target="chime-regulator",
-                        slider_value=50,
                         chamber_logs=logs,
                     ),
                     gauges=gauges,
@@ -453,7 +452,6 @@ def create_app(
                 state = build_stage_state(
                     cached=updated_cached,
                     selected_target=body.target,
-                    slider_value=body.value,
                     chamber_logs=chamber_logs,
                 )
                 stripped_trace = strip_gauge_attributes(waterfall)
