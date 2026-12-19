@@ -111,23 +111,26 @@ To keep the CRT Trace Screen strictly diegetic while teaching real-world observa
 
 | Stage | Name | Diagnostic Mechanic | Key Telemetry Artifact | Primary Controls Used |
 | :--- | :--- | :--- | :--- | :--- |
-| **01** | Wake the Tower | Cold-start vs. warm latency comparison | Duration waterfall comparison | `PROBE`, `CALIBRATE`, `ENGAGE` |
+| **01** | Wake the Tower | Cold-start vs. warm latency comparison & trace-gated trim | Duration waterfall comparison, `escapement.beat_offset` | `PROBE`, `CALIBRATE`, `ENGAGE` |
 | **02** | Resonance Tuning | Child-span latency bottleneck isolation | Child-span duration spikes | `PROBE`, `CALIBRATE` |
 | **03** | Cache Warmth & TTL | Cache invalidation & TTL expiration timing | `cache.hit`, `cache.ttl_remaining_ms` | Multi-target `CALIBRATE` + `ENGAGE` |
 | **04** | Hidden Attributes | Structured attribute & event inspection | `gear.nominal_load`, Events | Trace Inspector detail view |
 | **05** | Cascading Backpressure | Circuit breakers & error state recovery | `span.status = ERROR`, Breaker event | `CALIBRATE`, `RESET` |
 
 ### Stage 1: Wake the Tower
-* **Objective:** Wake the dormant downstream clockwork services from a cold state and verify all subsystems are responsive before engaging the tower.
+* **Objective:** Wake the dormant downstream clockwork services from a cold state, read the `escapement-gear` cold-start beat offset from Trace View, calibrate `escapement-gear` to that offset, and engage the tower.
 * **Mechanics & Telemetry:**
   * All downstream Cloud Run services (`pendulum-cache`, `escapement-gear`, and `chime-regulator`) begin dormant (scaled to zero).
   * Pressing `PROBE` dispatches `POST /internal/probe` directly to the selected downstream service (`pendulum-cache`, `escapement-gear`, or `chime-regulator`) with W3C trace propagation, capturing real round-trip latency and setting `container.cold_start = true` on cold responses.
   * Each downstream service uses hybrid cold-start behavior: its first request since process startup is reported as a real cold start without extra synthetic sleep, while subsequent requests for a session where `is_warm == false` (e.g., after `RESET` or when another player already warmed the container) apply the configured synthetic `COLD_START_DELAY_MS` floor. Player-facing spans report `container.cold_start` and measured durations uniformly without distinguishing real vs. simulated cold starts.
-  * Inspecting the trace waterfall in Trace View reveals which subsystem incurred the heaviest boot delay and confirms warm responsiveness on subsequent probes.
-  * Pressing `ENGAGE` succeeds once all three downstream services respond within warm baseline thresholds.
+  * On the `escapement-gear` cold-start `PROBE` span (`probe.escapement-gear` with `container.cold_start = true`), `switchboard-room` emits `escapement.beat_offset` (integer `0–100`, step `5`, excluding default slider value `50`), derived deterministically from `session_id`. Warm probes, probes to other targets, and Chamber View logs omit this attribute and value.
+  * Inspecting the trace waterfall in Trace View reveals which subsystem incurred the heaviest boot delay, confirms warm responsiveness on subsequent probes, and exposes `escapement.beat_offset` for calibration.
+  * Selecting `escapement-gear`, setting the notched `0–100` slider to match `escapement.beat_offset`, and pressing `CALIBRATE` satisfies the Stage 1 trim requirement and settles `RESONANCE DRAG` (`12.0` when all three targets are warm and trim matches, vs. `28.0` when warm with mismatched or missing trim).
+  * Pressing `ENGAGE` succeeds only when all three downstream services are warm and `escapement-gear` is calibrated to the session's `escapement.beat_offset`. Engaging with cold targets or without matching calibration returns `ERROR` status and a diegetic Chamber View hint pointing to Trace View without leaking the offset value.
+  * Pressing `RESET` clears `warm_targets`, `calibrated_targets`, `calibration_values`, and `stage_completed`; re-probe all three targets and re-calibrate `escapement-gear` before `ENGAGE` succeeds.
 * **Analog Gauge Behavior:**
   * **`MAINS TENSION`:** Sits flat at zero while containers are asleep, jumps sharply when `PROBE` wakes the services, and settles into a steady idle band once all three respond.
-  * **`RESONANCE DRAG`:** Pegs high during the initial cold-start `PROBE` while the slowest service boots up, then drops down to a low, steady reading on subsequent warm probes.
+  * **`RESONANCE DRAG`:** Pegs high during the initial cold-start `PROBE` while the slowest service boots up, spikes if `ENGAGE` fails due to cold targets or missing calibration, and settles to its low idle band once all three targets are warm and `escapement-gear` matches `escapement.beat_offset`.
   * **`RESERVE PRESSURE`:** Rises from zero up to a baseline idle level once the downstream containers are warm and holding active state.
 
 ### Stage 2: Resonance Tuning

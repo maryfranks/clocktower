@@ -48,9 +48,9 @@ STAGE_1_MANUAL = FieldManualContent(
     ),
     objective=(
         "Wake the three dormant downstream mechanisms (pendulum-cache, escapement-gear, and "
-        "chime-regulator), verify via the trace monitor that each clears its initial cold-start "
-        "drag into steady warm response, and engage the master-clock relays to restore power to "
-        "the harbor time-ball circuit."
+        "chime-regulator), inspect the trace monitor for the escapement-gear cold-start beat "
+        "offset, calibrate escapement-gear to match that offset, and engage the master-clock "
+        "relays to restore power to the harbor time-ball circuit."
     ),
     how_to_play=HOW_TO_PLAY,
     stage_hints=[
@@ -65,14 +65,18 @@ STAGE_1_MANUAL = FieldManualContent(
             "see container.cold_start = true explaining the latency spike."
         ),
         (
-            "Send a second PROBE to an already-warm mechanism to confirm "
-            "container.cold_start = false in the trace and watch RESONANCE DRAG settle "
-            "into its low idle band."
+            "On the cold-start PROBE span for escapement-gear in Trace View, inspect its "
+            "attributes to read escapement.beat_offset."
+        ),
+        (
+            "Select escapement-gear, set the notched 0–100 slider to match "
+            "escapement.beat_offset from Trace View, and press CALIBRATE before throwing "
+            "ENGAGE."
         ),
         (
             "Watch RESERVE PRESSURE step upward as each mechanism comes online; throwing "
-            "ENGAGE before all three are warm trips an ERROR span instead of energizing "
-            "the harbor time-ball circuit."
+            "ENGAGE before all three are warm and escapement-gear is calibrated trips an "
+            "ERROR span instead of energizing the harbor time-ball circuit."
         ),
     ],
     real_world_parallel=RealWorldParallel(
@@ -87,14 +91,14 @@ STAGE_1_MANUAL = FieldManualContent(
             "warm, baseline performance."
         ),
         completion_takeaway=(
-            "Probing each mechanism until its resonance drag settled confirmed that every relay "
-            "was warm before the master-clock circuit was energized. Distinguishing one-time "
-            "initialization overhead from genuine service degradation prevents false incident "
-            "escalations and premature rollbacks when traffic hits dormant infrastructure. In "
-            "production, teams use trace evidence like container.cold_start to decide whether a "
-            "latency spike calls for code remediation, tuned readiness checks, or keeping a warm "
-            "minimum-instance pool on critical paths, rather than guessing from surface symptoms "
-            "alone."
+            "Probing each mechanism to clear cold-start drag and reading escapement.beat_offset "
+            "from the trace waterfall confirmed both readiness and alignment before the "
+            "master-clock circuit was energized. Distinguishing one-time initialization overhead "
+            "from genuine service degradation—and pulling exact parameters from span "
+            "attributes—prevents false incident escalations and blind guesswork. In production, "
+            "teams use trace evidence like container.cold_start and custom attributes to decide "
+            "whether a latency spike calls for code remediation, calibration, or keeping a warm "
+            "minimum-instance pool on critical paths."
         ),
     ),
 )
@@ -111,14 +115,18 @@ class StageChamberLogs(BaseModel):
 STAGE_1_LOGS = StageChamberLogs(
     session_init=[
         "CHAMBER ONLINE: Harbor master-clock switchboard energized. Downstream relays dormant.",
-        "OPERATOR BRIEF: Select each dormant mechanism with PREV/NEXT and press PROBE to wake.",
+        (
+            "OPERATOR BRIEF: Probe each dormant mechanism with PREV/NEXT, inspect Trace View "
+            "for escapement trim data, and calibrate before ENGAGE."
+        ),
     ],
     reset=(
-        "RESET: Stage 1 verification state cleared. Re-probe all three mechanisms to rebuild "
-        "reserve pressure."
+        "RESET: Stage 1 verification and calibration state cleared. Re-probe all three "
+        "mechanisms and recalibrate escapement-gear before engaging."
     ),
     engage_success=(
-        "ENGAGE: All Stage 1 mechanisms verified warm. Harbor time-ball circuit energized."
+        "ENGAGE: All Stage 1 mechanisms verified warm and escapement trim synchronized. "
+        "Harbor time-ball circuit energized."
     ),
 )
 
@@ -167,7 +175,7 @@ def format_calibrate_log(target: SubsystemTarget, value: int) -> str:
     """Format the Chamber View operational log for a Stage 1 CALIBRATE action."""
     return (
         f"CALIBRATE {target}: trim notch set to {value}. "
-        "Stage 1 requires PROBE warmup before ENGAGE."
+        "Verify the cold-start probe span in Trace View before ENGAGE."
     )
 
 
@@ -176,7 +184,16 @@ def format_engage_failed_log(cold_targets: list[SubsystemTarget]) -> str:
     remaining = ", ".join(cold_targets)
     return (
         f"ENGAGE FAILED: Dormant mechanisms remain ({remaining}). "
-        "Probe all targets before engaging."
+        "Probe all targets and inspect Trace View before engaging."
+    )
+
+
+def format_engage_uncalibrated_log() -> str:
+    """Format the Chamber View operational log when ENGAGE fails due to missing trim."""
+    return (
+        "ENGAGE FAILED: Escapement trim uncalibrated. "
+        "Inspect the escapement-gear cold-start probe span in Trace View and recalibrate "
+        "before engaging."
     )
 
 

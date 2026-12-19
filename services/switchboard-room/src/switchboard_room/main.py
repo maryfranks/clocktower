@@ -37,6 +37,7 @@ from switchboard_room.field_manual import (
 from switchboard_room.models import (
     ActionRequest,
     ActionResponse,
+    AttributeValue,
     CachedSessionState,
     InternalProbeRequest,
     InternalTickRequest,
@@ -48,10 +49,12 @@ from switchboard_room.models import (
 )
 from switchboard_room.stage1 import (
     STAGE_1_TARGETS,
+    STAGE_1_TRIM_TARGET,
     assemble_waterfall,
     build_stage_state,
     evaluate_stage1_action,
     initial_gauges_for_state,
+    stage1_beat_offset_for_session,
 )
 from switchboard_room.telemetry import (
     create_tracer_provider,
@@ -423,6 +426,15 @@ def create_app(
                     target_start_offset_ms + tick_resp.duration_ms,
                     int(round((time.perf_counter() - action_started) * 1000)),
                 )
+                extra_tick_attributes: dict[str, AttributeValue] | None = None
+                if (
+                    body.action == "PROBE"
+                    and body.target == STAGE_1_TRIM_TARGET
+                    and tick_resp.cold_start
+                ):
+                    extra_tick_attributes = {
+                        "escapement.beat_offset": stage1_beat_offset_for_session(body.session_id)
+                    }
                 waterfall = assemble_waterfall(
                     trace_id=trace_id,
                     action=body.action,
@@ -434,6 +446,7 @@ def create_app(
                     cache_start_offset_ms=cache_start_offset_ms,
                     tick_start_offset_ms=target_start_offset_ms,
                     chime_start_offset_ms=chime_start_offset_ms,
+                    extra_tick_attributes=extra_tick_attributes,
                 )
                 record_gauge_attributes(otel_span, gauges, waterfall)
 

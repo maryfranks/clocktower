@@ -120,7 +120,7 @@ Browser          switchboard-room      pendulum-cache      escapement-gear      
 1. **In-Game Waterfall Assembly:**
    * Each backend operation produces a structured `Span` (`span_id`, `parent_span_id`, `service_name`, `operation_name`, `start_offset_ms`, `duration_ms`, `status`, `attributes`) combined into a `TraceWaterfall` returned directly in `ActionResponse`.
 2. **Attribute Filtering Boundary:**
-   * Internal spans carry both player-facing diagnostic attributes (e.g., `container.cold_start` in Stage 1; `escapement.detune_delta`, `cache.ttl_remaining_ms`, `gear.delta`, and `breaker.state` for Stages 2–5, not yet implemented) and telemetry-only `gauge.*` attributes (e.g., `gauge.mains_tension.overload_pct`).
+   * Internal spans carry both player-facing diagnostic attributes (e.g., `container.cold_start` and `escapement.beat_offset` in Stage 1; `escapement.detune_delta`, `cache.ttl_remaining_ms`, `gear.delta`, and `breaker.state` for Stages 2–5, not yet implemented) and telemetry-only `gauge.*` attributes (e.g., `gauge.mains_tension.overload_pct`).
    * `switchboard-room` acts as the egress filter, removing all keys prefixed with `gauge.` before serializing responses to the frontend.
 3. **External OTLP Export (v3 Honeycomb Roadmap):**
    * All four services initialize OpenTelemetry tracing using W3C `traceparent` context propagation across HTTP boundaries.

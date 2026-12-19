@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -10,10 +11,12 @@ from switchboard_room.field_manual import (
     STAGE_1_MANUAL,
     format_calibrate_log,
     format_engage_failed_log,
+    format_engage_uncalibrated_log,
     format_probe_log,
     format_switchboard_probe_blocked_log,
 )
 from switchboard_room.models import (
+    AttributeValue,
     CachedSessionState,
     ControlAction,
     GaugeReadings,
@@ -38,6 +41,28 @@ STAGE_1_DISPLAY_TARGETS: list[SubsystemTarget] = [
     "pendulum-cache",
 ]
 
+STAGE_1_TRIM_TARGET: SubsystemTarget = "escapement-gear"
+
+
+def stage1_beat_offset_for_session(session_id: str) -> int:
+    """Derive a deterministic Stage 1 escapement beat offset (0-100, step 5) for a session."""
+    digest = hashlib.sha256(f"stage1:escapement:{session_id}".encode()).digest()
+    candidates = [step for step in range(0, 101, 5) if step != 50]
+    return candidates[digest[0] % len(candidates)]
+
+
+def _stage1_trim_satisfied(
+    session_id: str,
+    calibrated_targets: list[SubsystemTarget],
+    calibration_values: dict[str, int],
+) -> bool:
+    """Return True when escapement-gear is calibrated to the session's trace beat offset."""
+    expected = stage1_beat_offset_for_session(session_id)
+    return (
+        STAGE_1_TRIM_TARGET in calibrated_targets
+        and calibration_values.get(STAGE_1_TRIM_TARGET) == expected
+    )
+
 
 def _stage1_warm_count(warm_targets: list[SubsystemTarget]) -> int:
     """Count how many required Stage 1 targets are currently warm."""
@@ -60,9 +85,12 @@ def initial_gauges_for_state(cached: CachedSessionState) -> GaugeReadings:
             reserve_pressure=0.0,
         )
     if warm_count == len(STAGE_1_TARGETS):
+        trim_matched = _stage1_trim_satisfied(
+            cached.session_id, cached.calibrated_targets, cached.calibration_values
+        )
         return GaugeReadings(
             mains_tension=55.0,
-            resonance_drag=15.0,
+            resonance_drag=12.0 if trim_matched else 28.0,
             reserve_pressure=80.0,
         )
     return GaugeReadings(
@@ -137,18 +165,27 @@ def evaluate_stage1_action(
         if target not in calibrated_targets:
             calibrated_targets.append(target)
         calibration_values[target] = value
+        trim_matched = _stage1_trim_satisfied(
+            cached.session_id, calibrated_targets, calibration_values
+        )
         warm_count = _stage1_warm_count(warm_targets)
         all_warm = warm_count == len(STAGE_1_TARGETS)
-        if all_warm:
+        if all_warm and trim_matched:
             gauges = GaugeReadings(
                 mains_tension=55.0,
-                resonance_drag=15.0,
+                resonance_drag=12.0,
+                reserve_pressure=80.0,
+            )
+        elif all_warm:
+            gauges = GaugeReadings(
+                mains_tension=55.0,
+                resonance_drag=28.0,
                 reserve_pressure=80.0,
             )
         elif warm_count > 0:
             gauges = GaugeReadings(
                 mains_tension=round(30.0 + warm_count * 10.0, 1),
-                resonance_drag=22.0,
+                resonance_drag=22.0 if trim_matched else 32.0,
                 reserve_pressure=round(warm_count * 25.0, 1),
             )
         else:
@@ -161,7 +198,10 @@ def evaluate_stage1_action(
         log_line = format_calibrate_log(target=target, value=value)
     else:  # ENGAGE
         cold_targets = [t for t in STAGE_1_TARGETS if t not in warm_targets]
-        if not cold_targets:
+        trim_matched = _stage1_trim_satisfied(
+            cached.session_id, calibrated_targets, calibration_values
+        )
+        if not cold_targets and trim_matched:
             stage_completed = True
             gauges = GaugeReadings(
                 mains_tension=55.0,
@@ -170,7 +210,7 @@ def evaluate_stage1_action(
             )
             status = "OK"
             log_line = STAGE_1_LOGS.engage_success
-        else:
+        elif cold_targets:
             warm_count = _stage1_warm_count(warm_targets)
             gauges = GaugeReadings(
                 mains_tension=30.0,
@@ -179,6 +219,14 @@ def evaluate_stage1_action(
             )
             status = "ERROR"
             log_line = format_engage_failed_log(cold_targets=cold_targets)
+        else:
+            gauges = GaugeReadings(
+                mains_tension=45.0,
+                resonance_drag=78.0,
+                reserve_pressure=80.0,
+            )
+            status = "ERROR"
+            log_line = format_engage_uncalibrated_log()
 
     updated_state = CachedSessionState(
         session_id=cached.session_id,
@@ -227,6 +275,7 @@ def assemble_waterfall(
     cache_start_offset_ms: int = 2,
     tick_start_offset_ms: int | None = None,
     chime_start_offset_ms: int | None = None,
+    extra_tick_attributes: dict[str, AttributeValue] | None = None,
 ) -> TraceWaterfall:
     """Assemble a TraceWaterfall with switchboard-room root and downstream child spans."""
     root_id = uuid4().hex[:16]
@@ -277,6 +326,8 @@ def assemble_waterfall(
     )
 
     tick_attrs = dict(tick_resp.span.attributes)
+    if extra_tick_attributes:
+        tick_attrs.update(extra_tick_attributes)
     tick_attrs["gauge.reserve_pressure"] = gauges.reserve_pressure
     tick_attrs["gauge.mains_tension.overload_pct"] = max(0.0, gauges.mains_tension - 80.0)
 
