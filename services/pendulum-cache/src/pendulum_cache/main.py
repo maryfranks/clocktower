@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 import redis.asyncio as redis_async
 from fastapi import FastAPI, HTTPException, Request
 from opentelemetry import propagate
+from opentelemetry.context import Context
 from opentelemetry.sdk.trace import TracerProvider
 from redis.exceptions import RedisError
 
@@ -19,6 +20,14 @@ from pendulum_cache.store import RedisSessionStateStore, SessionStateStore
 from pendulum_cache.telemetry import create_tracer_provider, flush_tracer_provider
 
 logger = logging.getLogger(__name__)
+
+CLOCKTOWER_TRACEPARENT_HEADER = "x-clocktower-traceparent"
+
+
+def _extract_parent_context(request: Request) -> Context:
+    custom_traceparent = request.headers.get(CLOCKTOWER_TRACEPARENT_HEADER)
+    carrier = {"traceparent": custom_traceparent} if custom_traceparent else dict(request.headers)
+    return propagate.extract(carrier)
 
 
 def create_app(
@@ -69,7 +78,7 @@ def create_app(
 
     @app.get("/internal/state/{session_id}", response_model=CachedSessionState)
     async def get_state(session_id: str, request: Request) -> CachedSessionState:
-        parent_ctx = propagate.extract(dict(request.headers))
+        parent_ctx = _extract_parent_context(request)
         try:
             with tracer.start_as_current_span(
                 "pendulum_cache.get_state",
@@ -104,7 +113,7 @@ def create_app(
         body: CachedSessionState,
         request: Request,
     ) -> CachedSessionState:
-        parent_ctx = propagate.extract(dict(request.headers))
+        parent_ctx = _extract_parent_context(request)
         try:
             with tracer.start_as_current_span(
                 "pendulum_cache.set_state",

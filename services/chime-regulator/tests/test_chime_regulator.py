@@ -217,6 +217,32 @@ async def test_w3c_traceparent_context_is_extracted(
     assert f"{spans[0].parent.span_id:016x}" == parent_span_hex
 
 
+async def test_custom_traceparent_header_overrides_rewritten_traceparent(
+    async_client: httpx.AsyncClient,
+    span_exporter: InMemorySpanExporter,
+) -> None:
+    trace_id_hex = "4bf92f3577b34da6a3ce929d0e0e4736"
+    original_parent = "1111111111111111"
+    rewritten_parent = "2222222222222222"
+
+    async with async_client as client:
+        wf = _sample_waterfall(trace_id=trace_id_hex)
+        resp = await client.post(
+            "/internal/traces/sess-otel-override",
+            json=wf.model_dump(mode="json"),
+            headers={
+                "traceparent": f"00-{trace_id_hex}-{rewritten_parent}-01",
+                "x-clocktower-traceparent": f"00-{trace_id_hex}-{original_parent}-01",
+            },
+        )
+
+    assert resp.status_code == 200
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert spans[0].parent is not None
+    assert f"{spans[0].parent.span_id:016x}" == original_parent
+
+
 async def test_corrupt_trace_entries_in_redis_are_skipped(
     async_client: httpx.AsyncClient,
     fake_redis: fakeredis.aioredis.FakeRedis,

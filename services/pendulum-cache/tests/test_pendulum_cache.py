@@ -151,6 +151,38 @@ async def test_traceparent_context_propagation(
     assert f"{spans[0].parent.span_id:016x}" == parent_span_id
 
 
+async def test_custom_traceparent_header_overrides_rewritten_traceparent(
+    async_client: httpx.AsyncClient,
+    span_exporter: InMemorySpanExporter,
+) -> None:
+    trace_id = "0af7651916cd43dd8448eb211c80319c"
+    original_parent = "1111111111111111"
+    rewritten_parent = "2222222222222222"
+
+    async with async_client as client:
+        resp = await client.post(
+            "/internal/state/sess-trace-override",
+            json={
+                "session_id": "sess-trace-override",
+                "stage_id": 1,
+                "warm_targets": [],
+                "calibrated_targets": [],
+                "calibration_values": {},
+                "stage_completed": False,
+            },
+            headers={
+                "traceparent": f"00-{trace_id}-{rewritten_parent}-01",
+                "x-clocktower-traceparent": f"00-{trace_id}-{original_parent}-01",
+            },
+        )
+
+    assert resp.status_code == 200
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert spans[0].parent is not None
+    assert f"{spans[0].parent.span_id:016x}" == original_parent
+
+
 async def test_stage_advancement_overwrite_clears_stage_scoped_fields(
     async_client: httpx.AsyncClient,
     fake_redis: fakeredis.aioredis.FakeRedis,

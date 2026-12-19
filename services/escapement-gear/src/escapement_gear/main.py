@@ -7,12 +7,21 @@ from uuid import uuid4
 
 from fastapi import FastAPI, Request
 from opentelemetry import propagate
+from opentelemetry.context import Context
 from opentelemetry.sdk.trace import TracerProvider
 
 from escapement_gear.config import Settings, load_settings
 from escapement_gear.models import InternalTickRequest, InternalTickResponse, Span
 from escapement_gear.telemetry import create_tracer_provider, flush_tracer_provider
 from escapement_gear.timing import EscapementTimingEngine
+
+CLOCKTOWER_TRACEPARENT_HEADER = "x-clocktower-traceparent"
+
+
+def _extract_parent_context(request: Request) -> Context:
+    custom_traceparent = request.headers.get(CLOCKTOWER_TRACEPARENT_HEADER)
+    carrier = {"traceparent": custom_traceparent} if custom_traceparent else dict(request.headers)
+    return propagate.extract(carrier)
 
 
 def create_app(
@@ -43,7 +52,7 @@ def create_app(
 
     @app.post("/internal/tick", response_model=InternalTickResponse)
     async def internal_tick(request: Request, body: InternalTickRequest) -> InternalTickResponse:
-        parent_ctx = propagate.extract(dict(request.headers))
+        parent_ctx = _extract_parent_context(request)
         try:
             with tracer.start_as_current_span(
                 "escapement_gear.tick",

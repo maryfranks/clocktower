@@ -255,3 +255,34 @@ async def test_http_clients_url_encode_session_id() -> None:
         "/internal/traces/sess%2F1%3Fa%3D1%23b",
         "/internal/traces/sess%2F1%3Fa%3D1%23b",
     ]
+
+
+async def test_http_client_mirrors_traceparent_to_custom_header() -> None:
+    from opentelemetry.sdk.trace import TracerProvider
+
+    captured_headers: list[tuple[str | None, str | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_headers.append(
+            (
+                request.headers.get("traceparent"),
+                request.headers.get("x-clocktower-traceparent"),
+            )
+        )
+        return httpx.Response(404)
+
+    provider = TracerProvider()
+    tracer = provider.get_tracer("switchboard-room-test")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as async_http:
+        cache = HttpPendulumCacheClient(
+            "http://pendulum",
+            OidcAuthHeaderProvider(env="local"),
+            http_client=async_http,
+        )
+        with tracer.start_as_current_span("switchboard.action") as span:
+            ctx = span.get_span_context()
+            expected = f"00-{ctx.trace_id:032x}-{ctx.span_id:016x}-{ctx.trace_flags:02x}"
+            await cache.get_state("sess-trace")
+
+    assert captured_headers == [(expected, expected)]

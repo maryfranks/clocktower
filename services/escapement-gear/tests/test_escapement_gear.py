@@ -134,6 +134,38 @@ async def test_traceparent_context_propagation(
     assert f"{finished_spans[0].parent.span_id:016x}" == parent_span_id
 
 
+async def test_custom_traceparent_header_overrides_rewritten_traceparent(
+    async_client: httpx.AsyncClient,
+    span_exporter: InMemorySpanExporter,
+) -> None:
+    trace_id = "0af7651916cd43dd8448eb211c80319c"
+    original_parent = "1111111111111111"
+    rewritten_parent = "2222222222222222"
+
+    async with async_client as client:
+        resp = await client.post(
+            "/internal/tick",
+            json={
+                "session_id": "sess-2",
+                "stage_id": 1,
+                "action": "CALIBRATE",
+                "target": "escapement-gear",
+                "value": 75,
+                "is_warm": True,
+            },
+            headers={
+                "traceparent": f"00-{trace_id}-{rewritten_parent}-01",
+                "x-clocktower-traceparent": f"00-{trace_id}-{original_parent}-01",
+            },
+        )
+
+    assert resp.status_code == 200
+    finished_spans = span_exporter.get_finished_spans()
+    assert len(finished_spans) == 1
+    assert finished_spans[0].parent is not None
+    assert f"{finished_spans[0].parent.span_id:016x}" == original_parent
+
+
 async def test_cold_start_tracks_is_warm_per_request_statelessly(
     async_client: httpx.AsyncClient,
 ) -> None:

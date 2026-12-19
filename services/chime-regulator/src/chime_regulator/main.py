@@ -9,12 +9,21 @@ from contextlib import asynccontextmanager
 import redis.asyncio as redis_async
 from fastapi import FastAPI, Request
 from opentelemetry import propagate
+from opentelemetry.context import Context
 from opentelemetry.sdk.trace import TracerProvider
 
 from chime_regulator.config import Settings, load_settings
 from chime_regulator.models import TracesResponse, TraceWaterfall
 from chime_regulator.telemetry import create_tracer_provider, flush_tracer_provider
 from chime_regulator.trace_store import RedisTraceStore, TraceStore
+
+CLOCKTOWER_TRACEPARENT_HEADER = "x-clocktower-traceparent"
+
+
+def _extract_parent_context(request: Request) -> Context:
+    custom_traceparent = request.headers.get(CLOCKTOWER_TRACEPARENT_HEADER)
+    carrier = {"traceparent": custom_traceparent} if custom_traceparent else dict(request.headers)
+    return propagate.extract(carrier)
 
 
 def create_app(
@@ -70,7 +79,7 @@ def create_app(
         body: TraceWaterfall,
         request: Request,
     ) -> TracesResponse:
-        parent_ctx = propagate.extract(dict(request.headers))
+        parent_ctx = _extract_parent_context(request)
         try:
             with tracer.start_as_current_span(
                 "chime_regulator.record_trace",
@@ -89,7 +98,7 @@ def create_app(
 
     @app.get("/internal/traces/{session_id}", response_model=TracesResponse)
     async def get_traces(session_id: str, request: Request) -> TracesResponse:
-        parent_ctx = propagate.extract(dict(request.headers))
+        parent_ctx = _extract_parent_context(request)
         try:
             with tracer.start_as_current_span(
                 "chime_regulator.get_traces",

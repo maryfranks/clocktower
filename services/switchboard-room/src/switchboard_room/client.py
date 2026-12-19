@@ -20,6 +20,8 @@ from switchboard_room.models import (
     TraceWaterfall,
 )
 
+CLOCKTOWER_TRACEPARENT_HEADER = "x-clocktower-traceparent"
+
 
 class PendulumCacheClient(Protocol):
     """Client boundary for pendulum-cache (/internal/state/{session_id})."""
@@ -96,6 +98,8 @@ class _BaseHttpClient:
     ) -> httpx.Response:
         headers = await self._auth_provider.aget_headers(self._base_url)
         propagate.inject(headers)
+        if "traceparent" in headers:
+            headers[CLOCKTOWER_TRACEPARENT_HEADER] = headers["traceparent"]
         async with _AsyncClientContext(self._http_client, self._timeout) as client:
             return await client.request(
                 method,
