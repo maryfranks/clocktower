@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { mockAction, mockCreateSession, mockTraces } from "@/api/mockStage1";
 import { SUBSYSTEM_TARGETS } from "@/api/types";
@@ -10,7 +10,7 @@ import {
   validateSchema,
 } from "./openapiValidator";
 
-const TYPES_PATH = fileURLToPath(new URL("../api/types.ts", import.meta.url));
+const TYPES_PATH = resolve(process.cwd(), "src/api/types.ts");
 const spec = loadOpenApiSpec();
 
 function extractInterfaceFields(source: string, interfaceName: string): Set<string> {

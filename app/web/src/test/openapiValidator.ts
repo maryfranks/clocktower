@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 
-export const OPENAPI_PATH = fileURLToPath(new URL("../../../../openapi.yaml", import.meta.url));
+export const OPENAPI_PATH = resolve(process.cwd(), "../../openapi.yaml");
 
 type YamlToken = [number, string];
 type JsonObject = Record<string, unknown>;
